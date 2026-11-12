@@ -17,6 +17,13 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/n2ns/pairdock/releases/latest"><img src="https://img.shields.io/github/v/release/n2ns/pairdock" alt="release"></a>
+  <a href="https://github.com/n2ns/pairdock/releases"><img src="https://img.shields.io/github/downloads/n2ns/pairdock/total" alt="downloads"></a>
+  <a href="https://github.com/n2ns/pairdock/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/n2ns/pairdock/ci.yml?branch=main&label=CI" alt="CI"></a>
+  <a href="https://github.com/n2ns/pairdock/blob/main/LICENSE"><img src="https://img.shields.io/github/license/n2ns/pairdock" alt="license"></a>
+</p>
+
+<p align="center">
   <img src="docs/images/devices-light.png" width="49%" alt="PairDock in light mode">
   <img src="docs/images/devices-dark.png" width="49%" alt="PairDock in dark mode">
 </p>
