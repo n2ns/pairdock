@@ -8,7 +8,7 @@ use hidpp::{
     device::Device,
     feature::{
         CreatableFeature,
-        reprog_controls::{ControlFlags, ReprogControlsFeature},
+        reprog_controls::{ControlFlags, ReportingFlags, ReprogControlsFeature},
         unified_battery::{BatteryLevel, BatteryStatus, UnifiedBatteryFeature},
     },
     receiver::{Receiver, bolt},
@@ -17,7 +17,8 @@ use serde::Serialize;
 use tokio::time::timeout;
 
 use crate::{
-    controls::control_name,
+    config::{ButtonAction, Config},
+    controls::{K98M, control_name},
     enumerate::{ChannelRole, list_receivers, open_receiver},
 };
 
@@ -190,6 +191,52 @@ pub async fn device_details(receiver_id: &str, slot: u8) -> Result<DeviceDetails
     }
 
     Ok(DeviceDetails { battery, controls })
+}
+
+/// Check the actual reporting flags of the edited controls, independently of the
+/// config write. Application shortcuts themselves live in the resident engine.
+pub async fn verify_reporting(
+    receiver_id: &str,
+    slot: u8,
+    wpid: u16,
+    cids: &[u16],
+    config: &Config,
+) -> Result<bool, String> {
+    let (chan, bolt) = open_bolt(receiver_id).await?;
+    let info = with_timeout(bolt.get_device_pairing_information(slot)).await?;
+    if !info.online || info.wpid != wpid || cids.is_empty() {
+        return Ok(false);
+    }
+    let mut device = with_timeout(Device::new(chan, slot)).await?;
+    with_timeout(device.enumerate_features()).await?;
+    let Some(reprog) = device.get_feature::<ReprogControlsFeature>() else {
+        return Ok(false);
+    };
+    let app = (wpid == K98M && cids.iter().any(|&cid| config.has_override(wpid, cid)))
+        .then(crate::foreground::executable)
+        .flatten();
+    let overrides = app.and_then(|name| config.devices.get(&wpid)?.applications.get(&name));
+    for &cid in cids {
+        let action = config.action(wpid, cid);
+        let divert = action.needs_divert()
+            || (cfg!(windows)
+                && if wpid == K98M {
+                    overrides.is_some_and(|keys| keys.contains_key(&cid))
+                } else {
+                    config.has_override(wpid, cid)
+                });
+        let reporting = with_timeout(reprog.get_reporting(cid)).await?;
+        let target = match action {
+            ButtonAction::Remap { to } => to,
+            _ => cid,
+        };
+        if reporting.flags.has(ReportingFlags::DIVERTED) != divert
+            || (!divert && reporting.mapped_to != target)
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// Reads only the battery of an online device. Looks the battery feature up

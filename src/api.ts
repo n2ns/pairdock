@@ -2,6 +2,7 @@
 // browser) a simulated backend is used so the UI can be developed and
 // previewed without hardware.
 
+import { isK98M, keyboardKeys } from "./k98m";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -100,6 +101,7 @@ interface Backend {
   stopPairing(): Promise<void>;
   rediscover(): Promise<void>;
   getConfig(): Promise<Config>;
+  verifyReporting(receiverId: string, slot: number, wpid: number, cids: number[]): Promise<boolean>;
   setApplication(wpid: number, name: string, shortcuts: AppShortcuts): Promise<Config>;
   setButton(wpid: number, cid: number, action: ButtonAction): Promise<Config>;
   /** Whether shortcuts can be sent (macOS needs the Accessibility permission). */
@@ -130,6 +132,7 @@ const tauriBackend: Backend = {
   pairDevice: (address) => invoke("pair_device", { address }),
   stopPairing: () => invoke("stop_pairing"),
   rediscover: () => invoke("rediscover"),
+  verifyReporting: (receiverId, slot, wpid, cids) => invoke("verify_reporting", { receiverId, slot, wpid, cids }),
   getConfig: () => invoke("get_config"),
   setApplication: (wpid, name, shortcuts) => invoke("set_application", { wpid, name, shortcuts }),
   setButton: (wpid, cid, action) => invoke("set_button", { wpid, cid, action }),
@@ -151,7 +154,7 @@ const demoReceivers: ReceiverSummary[] = [
     uniqueId: "BFBE733454918F8B",
     supported: true,
     devices: [
-      { slot: 1, name: "Alto Keys K98M", kind: "Keyboard", wpid: 0xb38e, unitId: "98596211", online: false },
+      { slot: 1, name: "Alto Keys K98M", kind: "Keyboard", wpid: 0xb38e, unitId: "98596211", online: true },
       { slot: 2, name: "Logi M650", kind: "Mouse", wpid: 0xb02a, unitId: "CA438174", online: true },
     ],
   },
@@ -188,11 +191,20 @@ const demoBackend: Backend = {
   async deviceDetails(_receiverId, slot) {
     await wait(500);
     const device = demoReceivers[0].devices.find((d) => d.slot === slot);
+    if (device && isK98M(device)) {
+      return {
+        battery: { percent: 86, level: "good", charging: false },
+        controls: keyboardKeys.map((cid) => ({
+          cid, name: null, divertable: true, remappable: true, remapTargets: [cid],
+        })),
+      };
+    }
     if (device?.kind !== "Mouse") return { battery: null, controls: [] };
     return { battery: { percent: 80, level: "good", charging: false }, controls: demoControls };
   },
   async deviceBattery(_receiverId, slot) {
     await wait(700);
+    if (slot === 1) return { percent: 86, level: "good", charging: false };
     return slot === 2 || slot === 3 ? { percent: 80, level: "good", charging: false } : null;
   },
   async unpair(_receiverId, slot) {
@@ -232,6 +244,10 @@ const demoBackend: Backend = {
     demoClear();
   },
   async rediscover() {},
+  async verifyReporting() {
+    await wait(200);
+    return true;
+  },
   async getConfig() {
     return structuredClone(demoConfig);
   },

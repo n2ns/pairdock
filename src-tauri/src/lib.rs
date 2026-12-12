@@ -110,6 +110,7 @@ pub fn run() {
             commands::stop_pairing,
             commands::rediscover,
             commands::get_config,
+            commands::verify_reporting,
             commands::set_button,
             commands::set_application,
             commands::can_send_keys,

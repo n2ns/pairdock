@@ -1,7 +1,7 @@
 {
   "name": "pairdock",
   "private": true,
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "Pair and configure devices on Logitech receivers without Logi Options+",
   "license": "Apache-2.0",
   "repository": {

@@ -27,6 +27,7 @@ use tokio::{sync::watch, task::JoinHandle, time::timeout};
 
 use crate::{
     config::{ButtonAction, Config},
+    controls::{K98M, k98m_key},
     enumerate::{ChannelRole, list_receivers, open_receiver},
     keys::{self, Shortcut, parse_shortcut},
 };
@@ -178,8 +179,32 @@ async fn run_bolt(
     }
 
     let mut liveness = tokio::time::interval(LIVENESS_INTERVAL);
+    let focus = Arc::new(tokio::sync::Notify::new());
+    #[cfg(windows)]
+    let mut listener = None;
     loop {
+        #[cfg(windows)]
+        {
+            let active = devices.values().any(|d| d.wpid == K98M)
+                && config
+                    .borrow()
+                    .devices
+                    .get(&K98M)
+                    .is_some_and(|d| !d.applications.is_empty());
+            if !active {
+                listener = None;
+            } else if listener.is_none() {
+                listener = crate::foreground::Changes::start(focus.clone());
+            }
+        }
         tokio::select! {
+            _ = focus.notified() => {
+                let app = crate::foreground::executable();
+                let current = config.borrow().clone();
+                for device in devices.values().filter(|d| d.wpid == K98M) {
+                    device.apply_keyboard(&current, app.as_deref()).await;
+                }
+            },
             // A receiver that is unplugged and plugged back in between two
             // scans keeps its id, so the engine only reopens it once this task
             // ends. The event stream never closes on its own.
@@ -187,6 +212,11 @@ async fn run_bolt(
                 if chan.is_closed() {
                     tracing::info!("receiver disconnected");
                     return true;
+                }
+                // Retry uncertain writes and recover missed foreground notifications.
+                for device in devices.values().filter(|d| d.wpid == K98M) {
+                    let current = config.borrow().clone();
+                    device.apply(&current).await;
                 }
             },
             event = events.recv() => {
@@ -276,6 +306,7 @@ struct LiveDevice {
     wpid: u16,
     reprog: Arc<ReprogControlsFeature>,
     controls: Vec<ControlInfo>,
+    keyboard_state: watch::Sender<HashMap<u16, bool>>,
     listener: JoinHandle<()>,
 }
 
@@ -305,19 +336,76 @@ impl LiveDevice {
             controls.push(with_timeout(reprog.get_control_info(i)).await?);
         }
 
-        let listener = tokio::spawn(handle_presses(reprog.listen(), wpid, config, injector));
+        let (keyboard_state, keyboard_rx) = watch::channel(HashMap::new());
+        let listener = tokio::spawn(handle_presses(
+            reprog.listen(),
+            wpid,
+            config,
+            injector,
+            keyboard_rx,
+        ));
         Ok(Some(Self {
             index,
             wpid,
             reprog,
             controls,
+            keyboard_state,
             listener,
         }))
+    }
+
+    // Backlight and other firmware actions cannot be synthesized by the OS.
+    // Return unassigned keys to the keyboard as soon as the app loses focus.
+    async fn apply_keyboard(&self, config: &Config, app: Option<&str>) -> bool {
+        let mut answered = true;
+        let overrides = app.and_then(|name| config.devices.get(&K98M)?.applications.get(name));
+        for control in &self.controls {
+            let cid = control.cid;
+            if k98m_key(cid).is_none() || !control.flags.has(ControlFlags::DIVERTABLE) {
+                continue;
+            }
+            let divert = config.action(K98M, cid).needs_divert()
+                || overrides.is_some_and(|keys| keys.contains_key(&cid));
+            if self.keyboard_state.borrow().get(&cid) == Some(&divert) {
+                continue;
+            }
+            // No target group is available on the K98M. Only set the diversion flag.
+            let request = self
+                .reprog
+                .set_reporting(cid, Some(divert), None, None, None);
+            match timeout(REQUEST_TIMEOUT, request).await {
+                Ok(Ok(())) => self.keyboard_state.send_modify(|state| {
+                    state.insert(cid, divert);
+                }),
+                failure => {
+                    // A lost reply does not tell us whether the keyboard changed state.
+                    self.keyboard_state.send_modify(|state| {
+                        state.remove(&cid);
+                    });
+                    answered = false;
+                    if let Ok(Err(err)) = failure {
+                        tracing::warn!("K98M rejected {cid:#06x}: {err}");
+                    } else {
+                        tracing::warn!("K98M timed out on {cid:#06x}");
+                        return false;
+                    }
+                },
+            }
+        }
+        answered
     }
 
     /// Brings every control's reporting in line with `config`. Returns false
     /// if the device stopped answering.
     async fn apply(&self, config: &Config) -> bool {
+        if self.wpid == K98M {
+            let app = config
+                .devices
+                .get(&K98M)
+                .filter(|d| !d.applications.is_empty())
+                .and_then(|_| crate::foreground::executable());
+            return self.apply_keyboard(config, app.as_deref()).await;
+        }
         for control in &self.controls {
             let action = config.action(self.wpid, control.cid);
             let divertable = control.flags.has(ControlFlags::DIVERTABLE);
@@ -432,6 +520,7 @@ async fn handle_presses(
     wpid: u16,
     config: watch::Receiver<Config>,
     injector: Injector,
+    mut keyboard: watch::Receiver<HashMap<u16, bool>>,
 ) {
     // Outputs currently held down, by control. Releases use the shortcut
     // or mouse button that was pressed even if the configuration changed in between.
@@ -441,7 +530,26 @@ async fn handle_presses(
     };
     let held = &mut held.keys;
 
-    while let Ok(event) = events.recv().await {
+    loop {
+        let event = tokio::select! {
+            changed = keyboard.changed(), if wpid == K98M => {
+                if changed.is_err() { break; }
+                // Firmware may no longer report key-up after diversion ends.
+                let state = keyboard.borrow_and_update();
+                held.retain(|cid, press| {
+                    if state.get(cid) != Some(&true) {
+                        injector.release(press.clone());
+                        return false;
+                    }
+                    true
+                });
+                continue;
+            },
+            event = events.recv() => match event {
+                Ok(event) => event,
+                Err(_) => break,
+            },
+        };
         let ReprogControlsEvent::DivertedButtons(pressed) = event else {
             continue;
         };
@@ -454,7 +562,9 @@ async fn handle_presses(
         }
 
         for cid in pressed {
-            if held.contains_key(&cid) {
+            if held.contains_key(&cid)
+                || (wpid == K98M && keyboard.borrow().get(&cid) == Some(&false))
+            {
                 continue;
             }
             held.insert(cid, injector.press(config.clone(), wpid, cid));
@@ -637,6 +747,7 @@ mod tests {
     /// in `answering` by echoing them, and records every report it is sent.
     /// Triggering device arrival announces the devices in `online`.
     struct ScriptedReceiver {
+        reject_once: std::sync::atomic::AtomicBool,
         answering: Vec<u8>,
         online: Vec<u8>,
         sent: Arc<Mutex<Vec<Vec<u8>>>>,
@@ -647,6 +758,7 @@ mod tests {
         fn new(answering: Vec<u8>, online: Vec<u8>) -> (Self, Arc<Mutex<Vec<Vec<u8>>>>) {
             let sent = Arc::new(Mutex::new(Vec::new()));
             let receiver = Self {
+                reject_once: false.into(),
                 answering,
                 online,
                 sent: Arc::clone(&sent),
@@ -676,7 +788,9 @@ mod tests {
                     queue.push_back(vec![0x10, index, 0x41, 0x04, 0x02, 0x2a, 0xb0]);
                 }
             }
-            if src[1] == 0xff || self.answering.contains(&src[1]) {
+            if self.reject_once.swap(false, Ordering::SeqCst) {
+                queue.push_back(vec![0x10, src[1], 0xff, src[2], src[3], 4, 0]);
+            } else if src[1] == 0xff || self.answering.contains(&src[1]) {
                 queue.push_back(src.to_vec());
             }
             ready.notify_all();
@@ -730,8 +844,134 @@ mod tests {
                     group_mask: 0,
                 })
                 .collect(),
+            keyboard_state: watch::channel(Default::default()).0,
             listener: tokio::spawn(async {}),
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn k98m_retries_uncertain_keys_and_continues_after_a_rejection() {
+        let (receiver, sent) = ScriptedReceiver::new(vec![1], vec![]);
+        receiver.reject_once.store(true, Ordering::SeqCst);
+        let chan = Arc::new(HidppChannel::from_raw_channel(receiver).await.unwrap());
+        let mut device = live_device(&chan, 1, 2);
+        device.wpid = super::K98M;
+        device.controls[0].cid = 0x1a3;
+        device.controls[1].cid = 0x1a4;
+        device
+            .keyboard_state
+            .send_replace([(0x1a3, false), (0x1a4, false)].into());
+        let mut config = Config::default();
+        config
+            .set_application(
+                super::K98M,
+                "Chrome.exe",
+                [(0x1a3, "Ctrl+Shift+Tab".into()), (0x1a4, "Ctrl+Tab".into())].into(),
+            )
+            .unwrap();
+        assert!(!device.apply_keyboard(&config, Some("chrome.exe")).await);
+        let after_error = (
+            sent_to(&sent, 1),
+            device.keyboard_state.borrow().contains_key(&0x1a3),
+        );
+        assert!(restore([&device]).await);
+        assert_eq!((after_error, sent_to(&sent, 1)), ((2, false), 4));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn k98m_returns_unassigned_keys_to_firmware_outside_the_app() {
+        use super::{K98M, Output, resolve};
+
+        let (receiver, sent) = ScriptedReceiver::new(vec![1], vec![]);
+        let chan = Arc::new(HidppChannel::from_raw_channel(receiver).await.unwrap());
+        let mut device = live_device(&chan, 1, 12);
+        device.wpid = K98M;
+        let keys = [
+            0x1a7, 0x103, 0x108, 0x10a, 0x11c, 0xe5, 0xe7, 0xe8, 0xe9, 0x1a3, 0x1a4, 0x1a5,
+        ];
+        for (control, cid) in device.controls.iter_mut().zip(keys) {
+            control.cid = cid;
+            control.flags = ControlFlags(0x430);
+        }
+        let mut config = Config::default();
+        let overrides = keys
+            .into_iter()
+            .map(|cid| (cid, "Ctrl+Tab".into()))
+            .collect();
+        config
+            .set_application(K98M, "Chrome.exe", overrides)
+            .unwrap();
+        let buttons = &mut config.devices.get_mut(&K98M).unwrap().buttons;
+        buttons.insert(0x1a3, ButtonAction::Disabled);
+        buttons.insert(
+            0x1a4,
+            ButtonAction::Shortcut {
+                keys: "Ctrl+C".into(),
+            },
+        );
+        let chrome = Some("chrome.exe");
+        assert!(device.apply_keyboard(&config, chrome).await);
+        assert!(device.apply_keyboard(&config, chrome).await);
+        assert_eq!(sent_to(&sent, 1), 12);
+        assert!(sent.lock().unwrap().iter().all(|r| r[6..9] == [3, 0, 0]));
+        assert_eq!(
+            resolve(&config, K98M, 0x1a3, chrome),
+            Output::Keys(super::parse_shortcut("Ctrl+Tab").unwrap())
+        );
+
+        assert!(device.apply_keyboard(&config, None).await);
+        assert_eq!(sent_to(&sent, 1), 22);
+        assert!(
+            sent.lock().unwrap()[12..]
+                .iter()
+                .all(|r| r[6..9] == [2, 0, 0])
+        );
+        assert_eq!(resolve(&config, K98M, 0x1a3, None), Output::Disabled);
+        assert_eq!(
+            resolve(&config, K98M, 0x1a4, None),
+            Output::Keys(super::parse_shortcut("Ctrl+C").unwrap())
+        );
+        assert!(restore([&device]).await);
+        assert_eq!(sent_to(&sent, 1), 24);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn k98m_releases_held_shortcuts_when_diversion_ends() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut config = Config::default();
+        config
+            .devices
+            .entry(super::K98M)
+            .or_default()
+            .buttons
+            .insert(
+                0x1a3,
+                ButtonAction::Shortcut {
+                    keys: "Ctrl+C".into(),
+                },
+            );
+        let (_, config_rx) = watch::channel(config);
+        let (events_tx, events_rx) = async_channel::unbounded();
+        let (state, keyboard) = watch::channel([(0x1a3, true)].into());
+        let listener = tokio::spawn(handle_presses(
+            events_rx,
+            super::K98M,
+            config_rx,
+            Injector(tx),
+            keyboard,
+        ));
+        events_tx
+            .send(ReprogControlsEvent::DivertedButtons(vec![0x1a3]))
+            .await
+            .unwrap();
+        let (press, direction) = rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(direction, Direction::Press);
+        state.send_replace([(0x1a3, false)].into());
+        let (release, direction) = rx.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert_eq!(direction, Direction::Release);
+        assert!(Arc::ptr_eq(&press, &release));
+        drop(events_tx);
+        listener.await.unwrap();
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -743,7 +983,13 @@ mod tests {
         });
         let (_config_tx, config_rx) = watch::channel(config);
         let (events_tx, events_rx) = async_channel::unbounded();
-        let listener = tokio::spawn(handle_presses(events_rx, 0xb02a, config_rx, Injector(tx)));
+        let listener = tokio::spawn(handle_presses(
+            events_rx,
+            0xb02a,
+            config_rx,
+            Injector(tx),
+            watch::channel(Default::default()).1,
+        ));
 
         events_tx.send(ReprogControlsEvent::DivertedButtons(vec![0x53])).await.unwrap();
         let (_, direction) = rx.recv_timeout(Duration::from_secs(1)).unwrap();

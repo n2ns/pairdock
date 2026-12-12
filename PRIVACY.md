@@ -49,14 +49,14 @@ terms:
 - **Your mouse buttons**, only those you set to *Shortcut*, *Disabled* or an app shortcut. The mouse then reports
   presses of those buttons to PairDock instead of to Windows. PairDock does not see mouse
   movement or any other button.
-- **Foreground app on Windows**. When you press a button with an app shortcut, PairDock
-  queries the foreground process path locally and matches its filename. It does not store
-  paths or activity history.
-- **Your keyboard**, not at all for reading: PairDock never reads what you type. It sees key
-  presses only inside its own window while you record a shortcut. It sends key presses to
-  the system only for the shortcuts you set up, while the mapped button is held. On macOS this
-  needs the Accessibility permission, which you grant in System Settings; PairDock uses it for
-  nothing else.
+- **Foreground app on Windows**. PairDock checks the foreground process path locally when
+  you press a mouse button with an app shortcut. While a K98M with app shortcuts is connected,
+  it also listens for foreground window changes and periodically checks the current app to
+  restore native key behavior. It matches the filename without saving paths or usage history.
+- **Your keyboard**. PairDock receives events for K98M function and action keys it takes
+  over. While recording a shortcut it reads the key combination in the recorder. It does
+  not log normal typing. Sending configured shortcuts on macOS requires Accessibility
+  permission in System Settings.
 
 ## What PairDock stores
 

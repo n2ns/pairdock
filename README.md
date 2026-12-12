@@ -65,6 +65,10 @@ it does:
   <img src="docs/images/buttons.png" width="820" alt="Mapping the back button to a shortcut">
 </p>
 
+**Alto Keys K98M.** Select an F4–F12 action or one of the three action keys on the
+keyboard diagram to record a shortcut, disable the key or restore its default.
+Windows also supports app-specific shortcuts.
+
 **And also:** battery level of connected devices, unpairing, cleaning up the old slot a device
 leaves behind when it is paired again, light and dark themes, English and Chinese.
 
@@ -79,6 +83,7 @@ leaves behind when it is paired again, light and dark themes, English and Chines
 | Logi Bolt receiver | Supported |
 | Logitech Unifying receiver | Detected, not supported yet (planned) |
 | Mouse pairing and button settings | Tested with a Logi M650 |
+| K98M key settings | Diversion and restoration verified on all 12 keys over Bolt on Windows |
 | Keyboard pairing | Implemented, not yet tested on hardware |
 | macOS | Pairing, unpairing and button settings tested on an Intel Mac with macOS 15; see [macOS](docs/user-guide.md#macos) for what is not tested yet |
 | Linux | Not yet; the code is structured for it |

@@ -1,3 +1,4 @@
+import { customizable } from "../k98m";
 import { AnimatePresence, motion } from "motion/react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -112,7 +113,7 @@ export function Devices({ onCustomize, onPair }: Props) {
                     </div>
                   </div>
                   <div className="device-card-actions">
-                    {device.kind === "Mouse" && (
+                    {customizable(device) && (
                       <button className="btn btn-primary" onClick={() => onCustomize(receiver.id, device)}>
                         {t.customize}
                       </button>

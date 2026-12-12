@@ -48,11 +48,17 @@ export function shortcutFromEvent(e: KeyboardEvent | React.KeyboardEvent): strin
   return parts.join("+");
 }
 
+const arrows: Record<string, string> = { left: "←", right: "→", up: "↑", down: "↓" };
+
+export function displayShortcut(shortcut: string) {
+  return shortcut.split("+").map((key) => arrows[key.trim().toLowerCase()] ?? key).join("+");
+}
+
 export function Keys({ shortcut }: { shortcut: string }) {
   return (
     <span className="keys">
-      {shortcut.split("+").map((key, i) => (
-        <kbd key={i}>{key}</kbd>
+      {displayShortcut(shortcut).split("+").map((key, i) => (
+        <kbd className={"←→↑↓".includes(key) ? "arrow-key" : undefined} key={i}>{key}</kbd>
       ))}
     </span>
   );
@@ -91,6 +97,11 @@ export function ShortcutRecorder({
       ) : (
         <span className="recorder-hint">{t.recordShortcut}</span>
       )}
+      {value && !recording && <span className="record-again">
+        <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden>
+          <path d="m3 13 11-11 4 4-11 11-5 1zM12 4l4 4"/>
+        </svg>{t.rerecord}
+      </span>}
       <span className="recorder-dot" />
     </button>
   );

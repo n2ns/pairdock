@@ -1,7 +1,27 @@
 //! Names of reprogrammable controls (HID++ `0x1b04` control IDs).
 //!
-//! Values come from Solaar's `special_keys.CONTROL` table; only the controls
-//! found on mice are listed so far.
+//! Values come from Solaar's `special_keys.CONTROL` table and the K98M's
+//! reported function-key positions.
+
+pub const K98M: u16 = 0xb38e;
+
+pub fn k98m_key(cid: u16) -> Option<&'static str> {
+    Some(match cid {
+        0x01a7 => "Backlight",
+        0x0103 => "Dictation",
+        0x0108 => "Emoji",
+        0x010a => "Screenshot",
+        0x011c => "Mute Microphone",
+        0x00e5 => "Play / Pause",
+        0x00e7 => "Mute Sound",
+        0x00e8 => "Volume Down",
+        0x00e9 => "Volume Up",
+        0x01a3 => "Action 1",
+        0x01a4 => "Action 2",
+        0x01a5 => "Action 3",
+        _ => return None,
+    })
+}
 
 /// Returns a human-readable name for a control ID.
 pub fn control_name(cid: u16) -> Option<&'static str> {
@@ -24,6 +44,6 @@ pub fn control_name(cid: u16) -> Option<&'static str> {
         0xc4 => "SmartShift",
         0xd7 => "Virtual Gesture Button",
         0xfd => "DPI Switch",
-        _ => return None,
+        _ => return k98m_key(cid),
     })
 }

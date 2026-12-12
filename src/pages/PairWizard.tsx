@@ -1,3 +1,4 @@
+import { customizable } from "../k98m";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 
@@ -474,7 +475,7 @@ function Success({
       )}
 
       <div className="actions">
-        {paired?.kind === "Mouse" && (
+        {paired && customizable(paired) && (
           <button className="btn btn-primary btn-lg" onClick={() => onCustomize(paired)}>
             {t.successButtons}
           </button>

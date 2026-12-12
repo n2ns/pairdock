@@ -4,6 +4,20 @@ All notable changes to PairDock are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [0.0.4] - 2026-12-13
+
+### Added
+
+- Customize the Alto Keys K98M's nine function-row actions and three action keys,
+  including per-app shortcuts on Windows.
+
+### Changed
+
+- Mouse settings now use one list for general and app profiles. Both mouse and keyboard
+  settings show when changes are saved and whether device reporting was confirmed.
+
 ## [0.0.3] - 2026-12-13
 
 ### Added

@@ -1,5 +1,5 @@
-import { AnimatePresence, motion } from "motion/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { motion } from "motion/react";
+import { useCallback, useEffect, useState } from "react";
 
 import {
   actionFor,
@@ -13,11 +13,14 @@ import {
   type PairedDevice,
 } from "../api";
 import { BatteryPill } from "../components/BatteryPill";
-import { DeviceGlyph } from "../components/DeviceGlyph";
+import { AppProfiles, chrome, rdm } from "../components/AppProfiles";
+import { useAssignments } from "./useAssignments";
 import { MouseArt, type MousePart, partForControl } from "../components/MouseArt";
 import { MouseSideArt } from "../components/MouseSideArt";
-import { Keys, ShortcutRecorder } from "../components/ShortcutRecorder";
+import { displayShortcut, Keys, ShortcutRecorder } from "../components/ShortcutRecorder";
 import { type Strings, useStrings } from "../i18n";
+import { isK98M, keyboardKeys } from "../k98m";
+import { KeyboardSettings } from "./KeyboardSettings";
 import presets from "../presets.json";
 
 interface Props {
@@ -32,8 +35,9 @@ export function DeviceDetail({ receiverId, device, onBack }: Props) {
   const [config, setConfig] = useState<Config | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
-  const [savedAt, setSavedAt] = useState(0);
-  const editorRef = useRef<HTMLDivElement>(null);
+  const [app, setApp] = useState("");
+  const { save, status, resetFeedback, error: saveError } = useAssignments(receiverId, device, setConfig);
+  const saving = status === "saving";
 
   const load = useCallback(() => {
     setError(null);
@@ -49,63 +53,70 @@ export function DeviceDetail({ receiverId, device, onBack }: Props) {
 
   useEffect(load, [load]);
 
-  const controls = details?.controls ?? [];
-  const control = controls.find((c) => c.cid === selected) ?? null;
+  const keyboard = isK98M(device);
+  const controls = keyboard
+    ? details?.controls.filter((c) => keyboardKeys.includes(c.cid) && c.divertable) ?? []
+    : details?.controls ?? [];
+  const apps = config?.devices[device.wpid]?.applications ?? {};
+  const overrides = apps[app] ?? {};
+  const appButtons = controls.filter((c) => c.divertable && macKeys[c.cid]);
+  const visible = app ? appButtons : controls;
+  const control = visible.find((c) => c.cid === selected) ?? visible[0];
+  const presetKeys = app === chrome ? chromeKeys : app === rdm ? macKeys : {};
+  const preset = Object.fromEntries(appButtons
+    .filter(({ cid }) => presetKeys[cid])
+    .map(({ cid }) => [cid, presetKeys[cid]]));
+  const presetIds = Object.keys(preset).map(Number);
+  const presetActive = presetIds.every((cid) => overrides[cid] === preset[cid]);
 
-  const partToCid = useMemo(() => {
-    const map = new Map<MousePart, number>();
-    for (const c of controls) {
-      const part = partForControl[c.cid];
-      if (part) map.set(part, c.cid);
-    }
-    return map;
-  }, [controls]);
+  function assignment(cid: number): ButtonAction {
+    if (!app) return config ? actionFor(config, device.wpid, cid) : { type: "default" };
+    return overrides[cid] ? { type: "shortcut", keys: overrides[cid] } : { type: "default" };
+  }
+
+  const partToCid = new Map<MousePart, number>();
+  for (const c of visible) {
+    const part = partForControl[c.cid];
+    if (part) partToCid.set(part, c.cid);
+  }
 
   const selectable = [...partToCid.keys()];
-  const selectedPart = selected !== null ? (partForControl[selected] ?? null) : null;
-  const marked = config
-    ? selectable.filter((p) => actionFor(config, device.wpid, partToCid.get(p)!).type !== "default")
-    : [];
+  const selectedPart = control ? (partForControl[control.cid] ?? null) : null;
+  const marked = selectable.filter((p) => assignment(partToCid.get(p)!).type !== "default");
 
-  // Picking a button on the picture jumps straight to its settings.
-  const selectPart = (part: MousePart) => {
-    const cid = partToCid.get(part);
-    if (cid === undefined) return;
+  function chooseControl(cid: number) {
+    if (cid !== control?.cid) resetFeedback();
     setSelected(cid);
-    requestAnimationFrame(() => {
-      if (editorRef.current) scrollToElement(editorRef.current);
-    });
-  };
+  }
 
-  const apply = async (action: ButtonAction) => {
+  function selectPart(part: MousePart) {
+    const cid = partToCid.get(part);
+    if (!saving && cid !== undefined) chooseControl(cid);
+  }
+
+  async function apply(action: ButtonAction) {
     if (!control) return;
-    try {
-      setConfig(await api.setButton(device.wpid, control.cid, action));
-      setSavedAt(Date.now());
-    } catch (e) {
-      setError(String(e));
-    }
-  };
+    const cid = control.cid;
+    if (!app) return save(() => api.setButton(device.wpid, cid, action), [cid]);
+    const next = { ...overrides };
+    if (action.type === "shortcut") next[cid] = action.keys;
+    else delete next[cid];
+    return save(() => api.setApplication(device.wpid, app, next), [cid], app);
+  }
 
   return (
-    <div className="page device">
-      <header className="page-header">
-        <button className="btn btn-ghost" onClick={onBack}>
-          ← {t.back}
-        </button>
-      </header>
-
-      <div className="device-hero">
-        <DeviceGlyph kind={device.kind} size={30} />
-        <div>
-          <h1>{device.name}</h1>
-          <p className="muted">
-            <span className={`status-dot ${device.online ? "is-online" : ""}`} />
-            {device.online ? t.online : t.offline}
-          </p>
-        </div>
+    <div className={keyboard ? "page keyboard-page" : "page mouse-page"}>
+      <header className="keyboard-heading">
+        <button className="btn btn-ghost" onClick={onBack} aria-label={t.back}>←</button>
+        <h1>{device.name}</h1>
+        <span className="muted"><span className={`status-dot ${device.online || details ? "is-online" : ""}`} />
+          {device.online || details ? t.online : t.offline}</span>
+        {details && <output className="save-state" data-status={status} aria-live="polite">
+          {["applied", "onFocus"].includes(status) ? "✓ " : ""}{t[status]}
+        </output>}
         {details?.battery && <BatteryPill battery={details.battery} />}
-      </div>
+      </header>
+      {saveError && <div role="alert" className="notice-card card">{saveError}</div>}
 
       {error && (
         <div className="card notice-card">
@@ -128,7 +139,11 @@ export function DeviceDetail({ receiverId, device, onBack }: Props) {
         </div>
       )}
 
-      {details && controls.length > 0 && config && (
+      {keyboard && controls.length > 0 && config && (
+        <KeyboardSettings controls={controls} config={config} save={save} saving={saving} resetFeedback={resetFeedback}
+          notice={<SendKeysNotice />} />
+      )}
+      {!keyboard && details && controls.length > 0 && config && (
         <div className="buttons-layout">
           <section className="card buttons-stage">
             <MouseArt
@@ -163,84 +178,54 @@ export function DeviceDetail({ receiverId, device, onBack }: Props) {
             <p className="muted small">{t.buttonsHint}</p>
           </section>
 
-          <section className="card buttons-panel">
-            {navigator.userAgent.includes("Windows") && (
-              <ApplicationShortcuts
-                controls={controls}
-                apps={config.devices[device.wpid]?.applications ?? {}}
-                onSave={async (name, shortcuts) => {
-                  try {
-                    setConfig(await api.setApplication(device.wpid, name, shortcuts));
-                    setError(null);
-                    setSavedAt(Date.now());
-                  } catch (e) {
-                    setError(String(e));
-                  }
-                }}
-              />
+          <fieldset className="card buttons-panel" disabled={saving}>
+            {navigator.userAgent.includes("Windows") && appButtons.length > 0 && (
+              <AppProfiles apps={apps} app={app} onSelect={(name) => { if (app !== name) resetFeedback(); setApp(name); }}
+                tabs={appButtons.some(({ cid }) => chromeKeys[cid])} />
             )}
-            <h2>{t.buttonsTitle}</h2>
-            <ul className="control-list">
-              {controls.map((c) => (
+            {presetIds.length > 0 && <div className="mouse-preset">
+              <strong>{app === chrome ? t.presetTabs : t.presetRemote}</strong>
+              <button disabled={presetActive && status !== "pending"} onClick={() => save(
+                () => api.setApplication(device.wpid, app, { ...overrides, ...preset }), presetIds, app
+              )}>{presetActive ? (status === "pending" ? t.retry : "✓ " + t.presetActive) : t.applyPreset}</button>
+            </div>}
+            <ul className="control-list" aria-label={t.buttonsTitle}>
+              {visible.map((c) => (
                 <li key={c.cid}>
-                  <button
-                    className={`control-item ${c.cid === selected ? "is-selected" : ""}`}
-                    onClick={() => setSelected(c.cid)}
-                  >
+                  <button aria-pressed={c.cid === control?.cid}
+                    className={`control-item ${c.cid === control?.cid ? "is-selected" : ""}`}
+                    onClick={() => chooseControl(c.cid)}>
+                    <ControlIcon cid={c.cid} />
                     <span className="control-name">{controlLabel(t, c)}</span>
-                    <ActionSummary
-                      t={t}
-                      action={actionFor(config, device.wpid, c.cid)}
-                      controls={controls}
-                    />
+                    {app && !overrides[c.cid] ? <span className="muted">{t.inheritButton}</span> :
+                      <ActionSummary t={t} action={assignment(c.cid)} controls={controls} />}
+                    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden>
+                      <path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.5"/>
+                    </svg>
                   </button>
                 </li>
               ))}
             </ul>
-
-            <div ref={editorRef} className="editor-anchor" />
-            <AnimatePresence mode="wait">
-              {control && (
-                <motion.div
-                  key={control.cid}
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -8 }}
-                  transition={{ duration: 0.2 }}
-                >
-                  <ActionEditor
-                    control={control}
-                    controls={controls}
-                    action={actionFor(config, device.wpid, control.cid)}
-                    onApply={apply}
-                  />
-                </motion.div>
-              )}
-            </AnimatePresence>
-            <AnimatePresence>
-              {savedAt > 0 && (
-                <motion.p
-                  key={savedAt}
-                  className="saved-toast"
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0 }}
-                  transition={{ duration: 0.2 }}
-                  onAnimationComplete={() => setTimeout(() => setSavedAt(0), 1200)}
-                >
-                  ✓ {t.saved}
-                </motion.p>
-              )}
-            </AnimatePresence>
-          </section>
+            {control && <ActionEditor key={app + ":" + control.cid} app={!!app}
+              control={control} controls={controls} action={assignment(control.cid)} onApply={apply} />}
+          </fieldset>
         </div>
       )}
     </div>
   );
 }
 
-const rdm = "RemoteDesktopManager.exe";
-const chrome = "chrome.exe";
+function ControlIcon({ cid }: { cid: number }) {
+  const part = partForControl[cid];
+  return <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    {part === "middle" ? <><rect x="6" y="2" width="12" height="20" rx="6"/><path d="M12 3v8"/></>
+      : part === "back" ? <path d="M21 12H3m7-7-7 7 7 7"/>
+      : part === "forward" ? <path d="M3 12h18m-7-7 7 7-7 7"/>
+      : <><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/></>}
+  </svg>;
+}
+
 const chromeKeys: AppShortcuts = {
   0x53: "Ctrl+Shift+Tab",
   0x54: "Ctrl+Shift+Tab",
@@ -254,74 +239,6 @@ const macKeys: AppShortcuts = {
   0x56: "Ctrl+Right",
   0x57: "Ctrl+Right",
 };
-
-function ApplicationShortcuts({ controls, apps, onSave }: {
-  controls: Control[];
-  apps: Record<string, AppShortcuts>;
-  onSave: (name: string, shortcuts: AppShortcuts) => Promise<void>;
-}) {
-  const t = useStrings();
-  const [input, setInput] = useState(rdm);
-  const [saving, setSaving] = useState(false);
-  const buttons = controls.filter((c) => c.divertable && macKeys[c.cid]);
-  if (!buttons.length) return null;
-  const name = input.trim().toLowerCase();
-  const shortcuts = apps[name] ?? {};
-  const hasSideButton = buttons.some(({ cid }) => chromeKeys[cid]);
-  const appNames = [rdm, ...(hasSideButton ? [chrome] : []), ...Object.keys(apps).filter(
-    (app) => app !== rdm.toLowerCase() && !(hasSideButton && app === chrome)
-  )];
-  const presetKeys = name === chrome ? chromeKeys : macKeys;
-  const preset = Object.fromEntries(buttons
-    .filter(({ cid }) => presetKeys[cid])
-    .map(({ cid }) => [cid, presetKeys[cid]]));
-  const save = async (next: AppShortcuts) => {
-    setSaving(true);
-    try {
-      await onSave(name, next);
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <details className="app-shortcuts">
-      <summary>{t.appShortcuts}</summary>
-      <p className="muted small">{t.appHint}</p>
-      <div className="field">
-        <input aria-label={t.appShortcuts} list="executables" value={input}
-          onChange={(event) => setInput(event.target.value)} placeholder={rdm} />
-        <datalist id="executables">
-          {appNames.map((app) => <option key={app} value={app} />)}
-        </datalist>
-      </div>
-      {appNames.map((app) => (
-        <button className="btn btn-ghost" key={app} onClick={() => setInput(app)}>{app}</button>
-      ))}
-      <fieldset disabled={saving || !/^[^/\\:]+[.]exe$/.test(name)}>
-        {(name === rdm.toLowerCase() || (name === chrome && hasSideButton)) && (
-          <button className="btn" onClick={() => save({ ...shortcuts, ...preset })}>
-            {name === chrome ? t.chromePreset : t.macPreset}
-          </button>
-        )}
-        {buttons.map((c) => (
-          <div className="app-button" key={c.cid}>
-            <span>{controlLabel(t, c)}</span>
-            <ShortcutRecorder value={shortcuts[c.cid] ?? null}
-              onChange={(keys) => save({ ...shortcuts, [c.cid]: keys })} />
-            {shortcuts[c.cid] && (
-              <button className="btn btn-ghost" onClick={() => {
-                const next = { ...shortcuts };
-                delete next[c.cid];
-                void save(next);
-              }}>{t.inheritButton}</button>
-            )}
-          </div>
-        ))}
-      </fieldset>
-    </details>
-  );
-}
 
 /** Shown while macOS does not let PairDock send shortcuts. Checks again every
  * few seconds, so it goes away once the user turns the permission on. */
@@ -349,33 +266,6 @@ function SendKeysNotice() {
       </button>
     </div>
   );
-}
-
-/** Scrolls the nearest scrolling ancestor so `el` sits near its top, with an
- * eased animation that does not depend on native smooth scrolling. */
-function scrollToElement(el: HTMLElement, offset = 16, duration = 380) {
-  let container = el.parentElement;
-  while (container && !/(auto|scroll)/.test(getComputedStyle(container).overflowY)) {
-    container = container.parentElement;
-  }
-  if (!container) return;
-  const scroller = container;
-
-  const from = scroller.scrollTop;
-  const max = scroller.scrollHeight - scroller.clientHeight;
-  const target =
-    el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + from - offset;
-  const to = Math.max(0, Math.min(max, target));
-  if (Math.abs(to - from) < 2) return;
-
-  const start = performance.now();
-  const step = (now: number) => {
-    const p = Math.min(1, (now - start) / duration);
-    const eased = 1 - Math.pow(1 - p, 3);
-    scroller.scrollTop = from + (to - from) * eased;
-    if (p < 1) requestAnimationFrame(step);
-  };
-  requestAnimationFrame(step);
 }
 
 function controlLabel(t: Strings, control: Control | number) {
@@ -413,60 +303,64 @@ const PRESETS = [...(isMac ? presets.macos : presets.windows), ...presets.all] a
 }[];
 
 function ActionEditor({
+  app,
   control,
   controls,
   action,
   onApply,
 }: {
+  app: boolean;
   control: Control;
   controls: Control[];
   action: ButtonAction;
-  onApply: (action: ButtonAction) => void;
+  onApply: (action: ButtonAction) => Promise<boolean | undefined>;
 }) {
   const t = useStrings();
   const [mode, setMode] = useState<ButtonAction["type"]>(action.type);
   useEffect(() => setMode(action.type), [action.type, control.cid]);
 
-  const options: { type: ButtonAction["type"]; label: string; enabled: boolean; tray: boolean }[] = [
-    { type: "default", label: t.actionDefault, enabled: true, tray: false },
-    { type: "remap", label: t.actionRemap, enabled: control.remappable, tray: true },
-    { type: "shortcut", label: t.actionShortcut, enabled: control.divertable, tray: true },
-    { type: "disabled", label: t.actionDisabled, enabled: control.divertable, tray: true },
+  const options: { type: ButtonAction["type"]; label: string; enabled: boolean }[] = [
+    { type: "default", label: app ? t.inheritButton : t.actionDefault, enabled: true },
+    { type: "remap", label: t.actionRemap, enabled: !app && control.remappable && control.remapTargets.some((c) => c !== control.cid) },
+    { type: "shortcut", label: t.actionShortcut, enabled: control.divertable },
+    { type: "disabled", label: t.actionDisabled, enabled: !app && control.divertable },
   ];
   const hints = {
-    default: t.actionDefaultHint,
+    default: app ? t.keyInherit : t.actionDefaultHint,
     remap: t.actionRemapHint,
     shortcut: t.actionShortcutHint,
     disabled: t.actionDisabledHint,
   };
 
   const choose = (type: ButtonAction["type"]) => {
-    setMode(type);
-    if (type === "default" || type === "disabled") onApply({ type });
+    if (type === "default" || type === "disabled") {
+      void onApply({ type }).then((ok) => { if (ok) setMode(type); });
+    } else setMode(type);
   };
 
   return (
     <div className="editor">
-      <div className="segmented">
-        {options
-          .filter((o) => o.enabled)
-          .map((o) => (
-            <button
-              key={o.type}
-              className={mode === o.type ? "is-active" : ""}
-              onClick={() => choose(o.type)}
-            >
-              {mode === o.type && (
-                <motion.span layoutId="segment" className="segment-bg" transition={{ type: "spring", stiffness: 400, damping: 32 }} />
-              )}
-              <span className="segment-label">{o.label}</span>
-            </button>
-          ))}
+      <div className="mouse-edit-head">
+        <h2>{controlLabel(t, control)}</h2>
+        <div className="segmented">
+          {options
+            .filter((o) => o.enabled)
+            .map((o) => (
+              <button
+                key={o.type}
+                aria-pressed={mode === o.type}
+                className={mode === o.type ? "is-active" : ""}
+                onClick={() => choose(o.type)}
+              >
+                {mode === o.type && (
+                  <motion.span layoutId="segment" className="segment-bg" transition={{ type: "spring", stiffness: 400, damping: 32 }} />
+                )}
+                <span className="segment-label">{o.label}</span>
+              </button>
+            ))}
+        </div>
       </div>
-      <p className="muted small">
-        {hints[mode]}
-        {options.find((o) => o.type === mode)?.tray && <span className="pill pill-muted">{t.needsTray}</span>}
-      </p>
+      {mode !== "shortcut" && <p className="muted small">{hints[mode]}</p>}
 
       {mode === "remap" && (
         <div className="choice-grid">
@@ -491,19 +385,22 @@ function ActionEditor({
             value={action.type === "shortcut" ? action.keys : null}
             onChange={(keys) => onApply({ type: "shortcut", keys })}
           />
-          <p className="eyebrow">{t.presets}</p>
-          <div className="choice-grid">
-            {PRESETS.map((p) => (
-              <button
-                key={p.keys}
-                className={`choice ${action.type === "shortcut" && action.keys === p.keys ? "is-active" : ""}`}
-                onClick={() => onApply({ type: "shortcut", keys: p.keys })}
-                title={p.keys}
-              >
-                {t[p.label] as string}
-              </button>
-            ))}
-          </div>
+          <details className="shortcut-options">
+            <summary>{t.commonShortcuts}</summary>
+            <div className="choice-grid">
+              {PRESETS.map((p) => (
+                <button
+                  key={p.keys}
+                  className={`choice ${action.type === "shortcut" && action.keys === p.keys ? "is-active" : ""}`}
+                  onClick={() => onApply({ type: "shortcut", keys: p.keys })}
+                  title={displayShortcut(p.keys)}
+                >
+                  {t[p.label] as string}
+                </button>
+              ))}
+            </div>
+          </details>
+          <small className="muted">{t.keyTray}</small>
         </>
       )}
     </div>

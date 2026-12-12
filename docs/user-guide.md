@@ -78,7 +78,7 @@ into pairing mode and click **Try again**.
 
 ### 4. Done
 
-The device is paired. For a mouse, **Customize buttons** takes you straight to its buttons.
+The device is paired. For a mouse or Alto Keys K98M, **Customize buttons** takes you straight to its buttons.
 
 #### Old pairings
 
@@ -111,8 +111,9 @@ what it does:
 | **Shortcut** | The button sends a key combination while you hold it. Pick one of the common shortcuts, or click **Record** and press the combination. Needs PairDock running in the tray. |
 | **Disabled** | The button does nothing. Needs PairDock running in the tray. |
 
-Changes apply immediately and are saved. Settings belong to the mouse model, so another mouse of
-the same model gets the same buttons.
+Changes save automatically for all devices of the same model. Check the status at the top.
+“Device confirmed” means PairDock read back the expected reporting mode. If unconfirmed,
+wake the device and reapply the setting. Check shortcut delivery in the target app itself.
 
 Windows often acts on combinations with the Windows key (such as `Win+D`) before PairDock can
 record them; pick those from the common shortcuts instead.
@@ -121,23 +122,31 @@ Which buttons can be customized depends on the mouse. On a Logi M650 these are t
 button, the back and forward buttons and the gesture button. Left and right clicks cannot be
 changed.
 
+### Alto Keys K98M
+
+<img src="images/keyboard.png" width="720" alt="K98M settings in demo mode">
+
+Click **Buttons** on the keyboard card. Select a light blue key to restore its default,
+record a shortcut or disable it. PairDock supports the F4–F12 actions and the three action
+keys at the upper right. Fn Lock determines whether an action requires Fn. F1–F3 still
+switch hosts. A dot marks each customized key.
+
 ### App shortcuts on Windows
 
-Expand **App shortcuts**, enter the executable name and record a shortcut for a supported
-back, forward or middle button. Click **Use general setting** to clear an override.
+Select **General** for shared settings. Select **Chrome**, **RDM** or **Add app** and enter
+an executable name such as `editor.exe`. Record a shortcut or choose **Use general** to
+remove an override. Matching uses the foreground executable filename, ignoring case.
+Keep PairDock running in the tray.
 
-Select `chrome.exe` and click **Apply Chrome tab cycling preset**. Back sends `Ctrl+Shift+Tab`
-and forward sends `Ctrl+Tab` to cycle through tabs in the current window in tab bar order.
-The middle button keeps its existing setting.
+- **Chrome** (`chrome.exe`). **Apply preset** maps back and forward to `Ctrl+Shift+Tab`
+  and `Ctrl+Tab`. On the K98M, **Apply to action keys** maps the first two action keys.
+  The middle mouse button and third action key keep their existing settings.
+- **RDM** (`RemoteDesktopManager.exe`). The preset sends `Ctrl+Left`, `Ctrl+Right` and
+  `Ctrl+Up` from back, forward and middle or from the K98M's three action keys.
+  This applies to all foreground RDM windows. RDM must forward the shortcuts to the Mac.
 
-For a remote Mac, leave `RemoteDesktopManager.exe` in the field and click **Apply Mac desktop
-shortcuts for RDM**. Back sends `Ctrl+Left` for the previous desktop, forward sends `Ctrl+Right`
-for the next desktop and middle sends `Ctrl+Up` for Mission Control. This applies to every RDM
-window in the foreground. RDM must forward these combinations to the Mac.
-
-Keep PairDock running in the tray. It matches the foreground executable by filename, ignoring
-case. Other or unidentified apps use the general settings. For buttons with overrides, PairDock
-simulates the original mouse button or its general assignment.
+In other apps, PairDock simulates the general mouse action. K98M keys without general
+assignments return to firmware control. The keyboard takes a moment to switch modes.
 
 ## Settings
 

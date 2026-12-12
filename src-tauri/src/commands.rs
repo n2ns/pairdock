@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use pairdock_core::{
     config::{ButtonAction, Config},
+    controls::{K98M, k98m_key},
     inventory::{self, Battery, DeviceDetails, ReceiverSummary},
     keys::{self, parse_shortcut},
     pairing::{BoltPairing, PairingEvent},
@@ -119,6 +120,18 @@ pub fn get_config(state: State<'_, AppState>) -> Config {
     state.config.lock().unwrap().clone()
 }
 
+#[tauri::command]
+pub async fn verify_reporting(
+    state: State<'_, AppState>,
+    receiver_id: String,
+    slot: u8,
+    wpid: u16,
+    cids: Vec<u16>,
+) -> Result<bool, String> {
+    let config = state.config.lock().unwrap().clone();
+    inventory::verify_reporting(&receiver_id, slot, wpid, &cids, &config).await
+}
+
 /// Assigns an action to a button of a device model and applies it.
 #[tauri::command]
 pub fn set_button(
@@ -127,6 +140,9 @@ pub fn set_button(
     cid: u16,
     action: ButtonAction,
 ) -> Result<Config, String> {
+    if wpid == K98M && (k98m_key(cid).is_none() || matches!(action, ButtonAction::Remap { .. })) {
+        return Err("Unsupported K98M assignment".into());
+    }
     if let ButtonAction::Shortcut { keys } = &action {
         parse_shortcut(keys)?;
     }

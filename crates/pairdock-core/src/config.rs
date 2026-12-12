@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::controls::{K98M, k98m_key};
+
 /// All button assignments, keyed by the device's wireless product ID (WPID).
 #[derive(Clone, Default, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub struct Config {
@@ -60,8 +62,13 @@ impl Config {
             return Err("Expected an executable name such as RemoteDesktopManager.exe".into());
         }
         for (&cid, keys) in &shortcuts {
-            if !matches!(cid, 0x52 | 0x53 | 0x54 | 0x56 | 0x57) {
-                return Err("Unsupported mouse button".into());
+            let supported = if wpid == K98M {
+                k98m_key(cid).is_some()
+            } else {
+                matches!(cid, 0x52 | 0x53 | 0x54 | 0x56 | 0x57)
+            };
+            if !supported {
+                return Err("Unsupported control".into());
             }
             crate::keys::parse_shortcut(keys)?;
             if let ButtonAction::Remap { to } = self.action(wpid, cid)
