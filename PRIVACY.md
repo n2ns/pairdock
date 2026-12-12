@@ -46,9 +46,12 @@ terms:
 - **Logitech receivers**, through the HID driver built into Windows or macOS. PairDock reads the names,
   model IDs, serial numbers, battery levels and button capabilities of the devices paired to
   them, and sends the commands to pair, unpair and configure them.
-- **Your mouse buttons**, only those you set to *Shortcut* or *Disabled*. The mouse then reports
+- **Your mouse buttons**, only those you set to *Shortcut*, *Disabled* or an app shortcut. The mouse then reports
   presses of those buttons to PairDock instead of to Windows. PairDock does not see mouse
   movement or any other button.
+- **Foreground app on Windows**. When you press a button with an app shortcut, PairDock
+  queries the foreground process path locally and matches its filename. It does not store
+  paths or activity history.
 - **Your keyboard**, not at all for reading: PairDock never reads what you type. It sees key
   presses only inside its own window while you record a shortcut. It sends key presses to
   the system only for the shortcuts you set up, while the mapped button is held. On macOS this
@@ -61,7 +64,7 @@ Everything stays on your computer:
 
 | What | Where |
 |---|---|
-| Button settings: device model IDs and the action of each button | `%APPDATA%\dev.pairdock.desktop\config.json` |
+| Button settings: device model IDs, actions and configured executable names | `%APPDATA%\dev.pairdock.desktop\config.json` |
 | Language, appearance and the update check setting | `%LOCALAPPDATA%\dev.pairdock.desktop` (WebView2 data) |
 | The startup entry, if *Launch at startup* is on | `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run`, value `PairDock` |
 

@@ -121,6 +121,24 @@ Which buttons can be customized depends on the mouse. On a Logi M650 these are t
 button, the back and forward buttons and the gesture button. Left and right clicks cannot be
 changed.
 
+### App shortcuts on Windows
+
+Expand **App shortcuts**, enter the executable name and record a shortcut for a supported
+back, forward or middle button. Click **Use general setting** to clear an override.
+
+Select `chrome.exe` and click **Apply Chrome tab cycling preset**. Back sends `Ctrl+Shift+Tab`
+and forward sends `Ctrl+Tab` to cycle through tabs in the current window in tab bar order.
+The middle button keeps its existing setting.
+
+For a remote Mac, leave `RemoteDesktopManager.exe` in the field and click **Apply Mac desktop
+shortcuts for RDM**. Back sends `Ctrl+Left` for the previous desktop, forward sends `Ctrl+Right`
+for the next desktop and middle sends `Ctrl+Up` for Mission Control. This applies to every RDM
+window in the foreground. RDM must forward these combinations to the Mac.
+
+Keep PairDock running in the tray. It matches the foreground executable by filename, ignoring
+case. Other or unidentified apps use the general settings. For buttons with overrides, PairDock
+simulates the original mouse button or its general assignment.
+
 ## Settings
 
 - **Launch at startup**: PairDock starts in the tray when you sign in, so shortcuts work

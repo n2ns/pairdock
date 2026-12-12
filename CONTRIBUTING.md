@@ -106,7 +106,9 @@ docs                   user guide and screenshots
   passkeys are ten bits, most significant first, `1` = right click.
 - **Button customization** uses the `0x1B04` *ReprogControlsV4* feature: `setCidReporting`
   either remaps a control on the device or diverts it, after which the device reports presses as
-  HID++ events that the engine turns into key presses (`enigo`). Diversion is not persistent, so
+  HID++ events that the engine turns into keyboard or mouse input (`enigo`). On Windows,
+  buttons with app shortcuts use the foreground executable at press time. The corresponding
+  release uses the same action even if focus changes. Diversion is not persistent, so
   the engine re-applies the configuration whenever a device reconnects. On macOS letters and
   digits are sent as fixed US key codes (`kVK_ANSI_*`): looking them up in the keyboard layout
   uses the Text Input Sources API, which may only be called on the main thread.

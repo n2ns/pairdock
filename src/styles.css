@@ -426,7 +426,8 @@ nav {
   font-weight: 550;
 }
 
-.field select {
+.field select,
+.app-shortcuts input {
   padding: 9px 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-control);
@@ -1786,4 +1787,34 @@ kbd {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+}
+
+.app-shortcuts summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.app-shortcuts input {
+  width: 100%;
+  min-width: 0;
+}
+
+.app-shortcuts fieldset {
+  border: 0;
+  min-width: 0;
+  margin: 12px 0 0;
+  padding: 0;
+}
+
+.app-button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.app-button .recorder {
+  flex: 1;
+  width: auto;
 }

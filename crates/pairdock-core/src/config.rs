@@ -16,6 +16,9 @@ pub struct Config {
 pub struct DeviceConfig {
     #[serde(default)]
     pub buttons: BTreeMap<u16, ButtonAction>,
+    /// Lowercase Windows executable name -> control ID -> shortcut.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub applications: BTreeMap<String, BTreeMap<u16, String>>,
 }
 
 /// What a button does.
@@ -46,6 +49,50 @@ impl ButtonAction {
 }
 
 impl Config {
+    pub fn set_application(
+        &mut self,
+        wpid: u16,
+        name: &str,
+        shortcuts: BTreeMap<u16, String>,
+    ) -> Result<(), String> {
+        let name = name.trim().to_lowercase();
+        if !name.ends_with(".exe") || name.len() <= 4 || name.contains(['/', '\\', ':']) {
+            return Err("Expected an executable name such as RemoteDesktopManager.exe".into());
+        }
+        for (&cid, keys) in &shortcuts {
+            if !matches!(cid, 0x52 | 0x53 | 0x54 | 0x56 | 0x57) {
+                return Err("Unsupported mouse button".into());
+            }
+            crate::keys::parse_shortcut(keys)?;
+            if let ButtonAction::Remap { to } = self.action(wpid, cid)
+                && crate::remap::mouse_button(to).is_none()
+            {
+                return Err("This global remap cannot be reproduced".into());
+            }
+        }
+        let apps = &mut self.devices.entry(wpid).or_default().applications;
+        if shortcuts.is_empty() {
+            apps.remove(&name);
+        } else {
+            apps.insert(name, shortcuts);
+        }
+        self.prune();
+        Ok(())
+    }
+
+    pub fn prune(&mut self) {
+        self.devices
+            .retain(|_, d| !d.buttons.is_empty() || !d.applications.is_empty());
+    }
+
+    pub fn has_override(&self, wpid: u16, cid: u16) -> bool {
+        self.devices.get(&wpid).is_some_and(|d| {
+            d.applications
+                .values()
+                .any(|buttons| buttons.contains_key(&cid))
+        })
+    }
+
     /// The action configured for a control, or [`ButtonAction::Default`].
     pub fn action(&self, wpid: u16, cid: u16) -> ButtonAction {
         self.devices

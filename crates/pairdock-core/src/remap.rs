@@ -1,5 +1,5 @@
 //! The resident engine that applies button assignments and turns diverted
-//! button presses into keyboard shortcuts.
+//! button presses into keyboard or mouse input.
 //!
 //! Diversion and remapping are not persistent on most devices: they reset
 //! when the device reconnects (wakes up, is switched off and on, ...). The
@@ -12,7 +12,7 @@ use std::{
     time::Duration,
 };
 
-use enigo::{Direction, Enigo, Settings};
+use enigo::{Button, Direction, Enigo, Mouse, Settings};
 use hidapi::HidApi;
 use hidpp::{
     channel::HidppChannel,
@@ -324,8 +324,16 @@ impl LiveDevice {
             let remappable = control.flags.has(ControlFlags::REPROGRAMMABLE);
 
             let (divert, remap) = match &action {
-                ButtonAction::Default => (divertable.then_some(false), remappable.then_some(control.cid)),
-                ButtonAction::Remap { to } if remappable => (divertable.then_some(false), Some(*to)),
+                _ if cfg!(windows) && divertable && config.has_override(self.wpid, control.cid) => {
+                    (Some(true), remappable.then_some(control.cid))
+                },
+                ButtonAction::Default => (
+                    divertable.then_some(false),
+                    remappable.then_some(control.cid),
+                ),
+                ButtonAction::Remap { to } if remappable => {
+                    (divertable.then_some(false), Some(*to))
+                },
                 action if action.needs_divert() && divertable => (Some(true), None),
                 _ => {
                     tracing::warn!(
@@ -360,16 +368,74 @@ impl LiveDevice {
     }
 }
 
-/// Turns diverted button events into shortcut presses and releases.
+pub fn mouse_button(cid: u16) -> Option<Button> {
+    Some(match cid {
+        0x50 => Button::Left,
+        0x51 => Button::Right,
+        0x52 => Button::Middle,
+        0x53 | 0x54 => Button::Back,
+        0x56 | 0x57 => Button::Forward,
+        _ => return None,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Output {
+    Keys(Shortcut),
+    Mouse(Button),
+    Disabled,
+}
+
+fn resolve(config: &Config, wpid: u16, cid: u16, executable: Option<&str>) -> Output {
+    let keys =
+        executable.and_then(|name| config.devices.get(&wpid)?.applications.get(name)?.get(&cid));
+    let action = keys.map_or_else(
+        || config.action(wpid, cid),
+        |keys| ButtonAction::Shortcut { keys: keys.clone() },
+    );
+    match action {
+        ButtonAction::Shortcut { keys } => match parse_shortcut(&keys) {
+            Ok(shortcut) => Output::Keys(shortcut),
+            Err(err) => {
+                tracing::warn!("invalid shortcut {keys:?}: {err}");
+                Output::Disabled
+            },
+        },
+        ButtonAction::Default => mouse_button(cid).map_or(Output::Disabled, Output::Mouse),
+        ButtonAction::Remap { to } => mouse_button(to).map_or(Output::Disabled, Output::Mouse),
+        ButtonAction::Disabled => Output::Disabled,
+    }
+}
+
+/// Resolve on the injector thread, after queuing and initializing Enigo.
+/// The matching release always uses the same output, even across focus changes.
+struct Press {
+    config: watch::Receiver<Config>,
+    wpid: u16,
+    cid: u16,
+    output: std::sync::OnceLock<Output>,
+}
+
+impl Press {
+    fn output(&self, foreground: impl FnOnce() -> Option<String>) -> &Output {
+        self.output.get_or_init(|| {
+            let config = self.config.borrow();
+            let app = config.has_override(self.wpid, self.cid).then(foreground).flatten();
+            resolve(&config, self.wpid, self.cid, app.as_deref())
+        })
+    }
+}
+
+/// Turns diverted button events into paired presses and releases.
 async fn handle_presses(
     events: async_channel::Receiver<ReprogControlsEvent>,
     wpid: u16,
     config: watch::Receiver<Config>,
     injector: Injector,
 ) {
-    // Shortcuts currently held down, by control. Releases use the shortcut
-    // that was pressed even if the configuration changed in between.
-    let mut held = HeldShortcuts {
+    // Outputs currently held down, by control. Releases use the shortcut
+    // or mouse button that was pressed even if the configuration changed in between.
+    let mut held = HeldOutputs {
         keys: HashMap::new(),
         injector: injector.clone(),
     };
@@ -391,28 +457,19 @@ async fn handle_presses(
             if held.contains_key(&cid) {
                 continue;
             }
-            let ButtonAction::Shortcut { keys } = config.borrow().action(wpid, cid) else {
-                continue;
-            };
-            match parse_shortcut(&keys) {
-                Ok(shortcut) => {
-                    injector.press(shortcut.clone());
-                    held.insert(cid, shortcut);
-                },
-                Err(err) => tracing::warn!("invalid shortcut {keys:?}: {err}"),
-            }
+            held.insert(cid, injector.press(config.clone(), wpid, cid));
         }
     }
 }
 
-/// Releases the shortcuts still held down when the listener ends, including
+/// Releases the inputs still held down when the listener ends, including
 /// when it is aborted because the device went away.
-struct HeldShortcuts {
-    keys: HashMap<u16, Shortcut>,
+struct HeldOutputs {
+    keys: HashMap<u16, Arc<Press>>,
     injector: Injector,
 }
 
-impl Drop for HeldShortcuts {
+impl Drop for HeldOutputs {
     fn drop(&mut self) {
         for (_, shortcut) in self.keys.drain() {
             self.injector.release(shortcut);
@@ -435,14 +492,14 @@ async fn with_timeout<T, E: std::fmt::Display>(
     }
 }
 
-/// Sends synthesized key events from a dedicated thread; `enigo` handles are
+/// Sends synthesized input from a dedicated thread; `enigo` handles are
 /// not meant to be shared across threads.
 #[derive(Clone)]
-struct Injector(std::sync::mpsc::Sender<(Shortcut, Direction)>);
+struct Injector(std::sync::mpsc::Sender<(Arc<Press>, Direction)>);
 
 impl Injector {
     fn spawn() -> Self {
-        let (tx, rx) = std::sync::mpsc::channel::<(Shortcut, Direction)>();
+        let (tx, rx) = std::sync::mpsc::channel::<(Arc<Press>, Direction)>();
         std::thread::spawn(move || {
             // Without the permission to send keys (Accessibility on macOS),
             // creating `Enigo` fails; it is tried again with every press, so
@@ -454,7 +511,10 @@ impl Injector {
             };
             let mut enigo = None;
             let mut warned = false;
-            while let Ok((shortcut, direction)) = rx.recv() {
+            while let Ok((press, direction)) = rx.recv() {
+                if direction == Direction::Release && press.output.get().is_none() {
+                    continue;
+                }
                 if enigo.is_none() {
                     match Enigo::new(&settings) {
                         Ok(created) => enigo = Some(created),
@@ -465,19 +525,31 @@ impl Injector {
                         Err(_) => {},
                     }
                 }
-                let Some(enigo) = enigo.as_mut() else { continue };
-                keys::send(enigo, &shortcut, direction);
+                let Some(enigo) = enigo.as_mut() else {
+                    continue;
+                };
+                match press.output(crate::foreground::executable) {
+                    Output::Keys(keys) => keys::send(enigo, keys, direction),
+                    Output::Mouse(button) => {
+                        if let Err(err) = enigo.button(*button, direction) {
+                            tracing::warn!("cannot send mouse button: {err}");
+                        }
+                    },
+                    Output::Disabled => {},
+                }
             }
         });
         Self(tx)
     }
 
-    fn press(&self, shortcut: Shortcut) {
-        let _ = self.0.send((shortcut, Direction::Press));
+    fn press(&self, config: watch::Receiver<Config>, wpid: u16, cid: u16) -> Arc<Press> {
+        let press = Arc::new(Press { config, wpid, cid, output: Default::default() });
+        let _ = self.0.send((press.clone(), Direction::Press));
+        press
     }
 
-    fn release(&self, shortcut: Shortcut) {
-        let _ = self.0.send((shortcut, Direction::Release));
+    fn release(&self, press: Arc<Press>) {
+        let _ = self.0.send((press, Direction::Release));
     }
 }
 
@@ -507,6 +579,59 @@ mod tests {
 
     use super::{Injector, LiveDevice, RemapEngine, handle_presses, restore, run_bolt};
     use crate::config::{ButtonAction, Config};
+
+    fn rdm_config() -> Config {
+        let mut config = Config::default();
+        config.set_application(1, "RemoteDesktopManager.exe", [
+            (0x53, "Ctrl+Left".into()),
+            (0x56, "Ctrl+Right".into()),
+            (0x52, "Ctrl+Up".into()),
+        ].into()).unwrap();
+        config
+    }
+
+    #[test]
+    fn queued_press_uses_foreground_at_injection() {
+        let config = rdm_config();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let injector = Injector(tx);
+        let held = injector.press(watch::channel(config).1, 1, 0x53);
+        // Another window is active by the time the injector receives the press.
+        let (press, _) = rx.recv().unwrap();
+        let back = super::Output::Mouse(enigo::Button::Back);
+        assert_eq!(press.output(|| Some("other.exe".into())), &back);
+        injector.release(held);
+        let (release, _) = rx.recv().unwrap();
+        assert_eq!(release.output(|| Some("remotedesktopmanager.exe".into())), &back);
+    }
+
+    #[test]
+    fn application_shortcuts_override_only_the_matching_model_and_app() {
+        use super::{Output, resolve};
+        let json = serde_json::to_string(&rdm_config()).unwrap();
+        let mut config: Config = serde_json::from_str(&json).unwrap();
+        let rdm = Some("remotedesktopmanager.exe");
+        for (cid, keys, button) in [
+            (0x53, "Ctrl+Left", enigo::Button::Back),
+            (0x56, "Ctrl+Right", enigo::Button::Forward),
+            (0x52, "Ctrl+Up", enigo::Button::Middle),
+        ] {
+            assert_eq!(resolve(&config, 1, cid, rdm), Output::Keys(super::parse_shortcut(keys).unwrap()));
+            assert_eq!(resolve(&config, 1, cid, None), Output::Mouse(button));
+            assert_eq!(resolve(&config, 2, cid, rdm), Output::Mouse(button));
+        }
+        let buttons = &mut config.devices.get_mut(&1).unwrap().buttons;
+        buttons.insert(0x53, ButtonAction::Remap { to: 0x52 });
+        buttons.insert(0x56, ButtonAction::Disabled);
+        buttons.insert(0x52, ButtonAction::Shortcut { keys: "Ctrl+C".into() });
+        let other = Some("other.exe");
+        assert_eq!(resolve(&config, 1, 0x53, other), Output::Mouse(enigo::Button::Middle));
+        assert_eq!(resolve(&config, 1, 0x56, other), Output::Disabled);
+        assert_eq!(resolve(&config, 1, 0x52, other), Output::Keys(super::parse_shortcut("Ctrl+C").unwrap()));
+        config.set_application(1, "RemoteDesktopManager.exe", Default::default()).unwrap();
+        assert!(!config.has_override(1, 0x53));
+        assert_eq!(resolve(&config, 1, 0x53, rdm), Output::Mouse(enigo::Button::Middle));
+    }
 
     /// A Bolt receiver that answers its own requests and those of the devices
     /// in `answering` by echoing them, and records every report it is sent.

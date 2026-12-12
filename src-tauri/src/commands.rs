@@ -132,14 +132,33 @@ pub fn set_button(
     }
 
     let mut config = state.config.lock().unwrap().clone();
+    if let ButtonAction::Remap { to } = &action
+        && config.has_override(wpid, cid)
+        && pairdock_core::remap::mouse_button(*to).is_none()
+    {
+        return Err("Remove application shortcuts on this button first".into());
+    }
     let buttons = &mut config.devices.entry(wpid).or_default().buttons;
     if action == ButtonAction::Default {
         buttons.remove(&cid);
     } else {
         buttons.insert(cid, action);
     }
-    config.devices.retain(|_, device| !device.buttons.is_empty());
+    config.prune();
 
+    state.store_config(config.clone())?;
+    Ok(config)
+}
+
+#[tauri::command]
+pub fn set_application(
+    state: State<'_, AppState>,
+    wpid: u16,
+    name: String,
+    shortcuts: std::collections::BTreeMap<u16, String>,
+) -> Result<Config, String> {
+    let mut config = state.config.lock().unwrap().clone();
+    config.set_application(wpid, &name, shortcuts)?;
     state.store_config(config.clone())?;
     Ok(config)
 }

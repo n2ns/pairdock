@@ -26,7 +26,8 @@ PairDock 依赖的两个 Windows 组件由微软维护，适用微软自己的�
 ## PairDock 会访问什么
 
 - **罗技接收器**：通过 Windows 或 macOS 自带的 HID 驱动访问。PairDock 会读取配对在接收器上的设备的名称、型号、序列号、电量和按键能力，并发送配对、解除配对和设置按键的命令。
-- **鼠标按键**：只限于你设置为"快捷键"或"禁用"的那几个键。这些键被按下时，鼠标会把按键事件交给 PairDock，而不是交给 Windows。PairDock 看不到鼠标移动，也看不到其他按键。
+- **鼠标按键**：只限于你设置了快捷键、禁用或应用专属快捷键的按键。这些键被按下时，鼠标会把按键事件交给 PairDock，而不是交给 Windows。PairDock 看不到鼠标移动，也看不到其他按键。
+- **Windows 前台应用**：按下设有应用专属快捷键的按键时，PairDock 在本机查询前台进程路径，用文件名匹配设置，不保存路径或使用记录。
 - **键盘**：PairDock 从不读取你输入的内容。只有在它自己的窗口里录制快捷键时，它才能看到你按下的键。它只会为你设置的快捷键、在对应的鼠标按键被按住时，向系统发送按键。在 macOS 上这需要你在系统设置中授予"辅助功能"权限，PairDock 不会把这个权限用于其他任何事情。
 
 ## PairDock 会保存什么
@@ -35,7 +36,7 @@ PairDock 依赖的两个 Windows 组件由微软维护，适用微软自己的�
 
 | 内容 | 位置 |
 |---|---|
-| 按键设置：设备型号编号和每个按键的动作 | `%APPDATA%\dev.pairdock.desktop\config.json` |
+| 按键设置：设备型号编号、按键动作和配置的应用文件名 | `%APPDATA%\dev.pairdock.desktop\config.json` |
 | 语言、外观和检查更新设置 | `%LOCALAPPDATA%\dev.pairdock.desktop`（WebView2 数据） |
 | 开机启动项（仅在开启"开机自动启动"时） | `HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run` 下的 `PairDock` 值 |
 

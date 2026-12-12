@@ -57,8 +57,10 @@ export type ButtonAction =
   | { type: "shortcut"; keys: string }
   | { type: "disabled" };
 
+export type AppShortcuts = Record<string, string>;
+
 export interface Config {
-  devices: Record<string, { buttons: Record<string, ButtonAction> }>;
+  devices: Record<string, { buttons: Record<string, ButtonAction>; applications?: Record<string, AppShortcuts> }>;
 }
 
 export type Address = number[];
@@ -98,6 +100,7 @@ interface Backend {
   stopPairing(): Promise<void>;
   rediscover(): Promise<void>;
   getConfig(): Promise<Config>;
+  setApplication(wpid: number, name: string, shortcuts: AppShortcuts): Promise<Config>;
   setButton(wpid: number, cid: number, action: ButtonAction): Promise<Config>;
   /** Whether shortcuts can be sent (macOS needs the Accessibility permission). */
   canSendKeys(): Promise<boolean>;
@@ -128,6 +131,7 @@ const tauriBackend: Backend = {
   stopPairing: () => invoke("stop_pairing"),
   rediscover: () => invoke("rediscover"),
   getConfig: () => invoke("get_config"),
+  setApplication: (wpid, name, shortcuts) => invoke("set_application", { wpid, name, shortcuts }),
   setButton: (wpid, cid, action) => invoke("set_button", { wpid, cid, action }),
   canSendKeys: () => invoke("can_send_keys"),
   requestSendKeys: () => invoke("request_send_keys"),
@@ -231,11 +235,18 @@ const demoBackend: Backend = {
   async getConfig() {
     return structuredClone(demoConfig);
   },
+  async setApplication(wpid, name, shortcuts) {
+    const device = (demoConfig.devices[wpid] ??= { buttons: {} });
+    const apps = (device.applications ??= {});
+    if (Object.keys(shortcuts).length) apps[name] = shortcuts;
+    else delete apps[name];
+    return structuredClone(demoConfig);
+  },
   async setButton(wpid, cid, action) {
     const device = (demoConfig.devices[wpid] ??= { buttons: {} });
     if (action.type === "default") delete device.buttons[cid];
     else device.buttons[cid] = action;
-    if (Object.keys(device.buttons).length === 0) delete demoConfig.devices[wpid];
+    if (!Object.keys(device.buttons).length && !Object.keys(device.applications ?? {}).length) delete demoConfig.devices[wpid];
     return structuredClone(demoConfig);
   },
   async canSendKeys() {

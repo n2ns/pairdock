@@ -111,6 +111,7 @@ pub fn run() {
             commands::rediscover,
             commands::get_config,
             commands::set_button,
+            commands::set_application,
             commands::can_send_keys,
             commands::request_send_keys,
             commands::check_update,

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   actionFor,
   api,
+  type AppShortcuts,
   type ButtonAction,
   isMac,
   type Config,
@@ -163,6 +164,21 @@ export function DeviceDetail({ receiverId, device, onBack }: Props) {
           </section>
 
           <section className="card buttons-panel">
+            {navigator.userAgent.includes("Windows") && (
+              <ApplicationShortcuts
+                controls={controls}
+                apps={config.devices[device.wpid]?.applications ?? {}}
+                onSave={async (name, shortcuts) => {
+                  try {
+                    setConfig(await api.setApplication(device.wpid, name, shortcuts));
+                    setError(null);
+                    setSavedAt(Date.now());
+                  } catch (e) {
+                    setError(String(e));
+                  }
+                }}
+              />
+            )}
             <h2>{t.buttonsTitle}</h2>
             <ul className="control-list">
               {controls.map((c) => (
@@ -220,6 +236,90 @@ export function DeviceDetail({ receiverId, device, onBack }: Props) {
         </div>
       )}
     </div>
+  );
+}
+
+const rdm = "RemoteDesktopManager.exe";
+const chrome = "chrome.exe";
+const chromeKeys: AppShortcuts = {
+  0x53: "Ctrl+Shift+Tab",
+  0x54: "Ctrl+Shift+Tab",
+  0x56: "Ctrl+Tab",
+  0x57: "Ctrl+Tab",
+};
+const macKeys: AppShortcuts = {
+  0x52: "Ctrl+Up",
+  0x53: "Ctrl+Left",
+  0x54: "Ctrl+Left",
+  0x56: "Ctrl+Right",
+  0x57: "Ctrl+Right",
+};
+
+function ApplicationShortcuts({ controls, apps, onSave }: {
+  controls: Control[];
+  apps: Record<string, AppShortcuts>;
+  onSave: (name: string, shortcuts: AppShortcuts) => Promise<void>;
+}) {
+  const t = useStrings();
+  const [input, setInput] = useState(rdm);
+  const [saving, setSaving] = useState(false);
+  const buttons = controls.filter((c) => c.divertable && macKeys[c.cid]);
+  if (!buttons.length) return null;
+  const name = input.trim().toLowerCase();
+  const shortcuts = apps[name] ?? {};
+  const hasSideButton = buttons.some(({ cid }) => chromeKeys[cid]);
+  const appNames = [rdm, ...(hasSideButton ? [chrome] : []), ...Object.keys(apps).filter(
+    (app) => app !== rdm.toLowerCase() && !(hasSideButton && app === chrome)
+  )];
+  const presetKeys = name === chrome ? chromeKeys : macKeys;
+  const preset = Object.fromEntries(buttons
+    .filter(({ cid }) => presetKeys[cid])
+    .map(({ cid }) => [cid, presetKeys[cid]]));
+  const save = async (next: AppShortcuts) => {
+    setSaving(true);
+    try {
+      await onSave(name, next);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <details className="app-shortcuts">
+      <summary>{t.appShortcuts}</summary>
+      <p className="muted small">{t.appHint}</p>
+      <div className="field">
+        <input aria-label={t.appShortcuts} list="executables" value={input}
+          onChange={(event) => setInput(event.target.value)} placeholder={rdm} />
+        <datalist id="executables">
+          {appNames.map((app) => <option key={app} value={app} />)}
+        </datalist>
+      </div>
+      {appNames.map((app) => (
+        <button className="btn btn-ghost" key={app} onClick={() => setInput(app)}>{app}</button>
+      ))}
+      <fieldset disabled={saving || !/^[^/\\:]+[.]exe$/.test(name)}>
+        {(name === rdm.toLowerCase() || (name === chrome && hasSideButton)) && (
+          <button className="btn" onClick={() => save({ ...shortcuts, ...preset })}>
+            {name === chrome ? t.chromePreset : t.macPreset}
+          </button>
+        )}
+        {buttons.map((c) => (
+          <div className="app-button" key={c.cid}>
+            <span>{controlLabel(t, c)}</span>
+            <ShortcutRecorder value={shortcuts[c.cid] ?? null}
+              onChange={(keys) => save({ ...shortcuts, [c.cid]: keys })} />
+            {shortcuts[c.cid] && (
+              <button className="btn btn-ghost" onClick={() => {
+                const next = { ...shortcuts };
+                delete next[c.cid];
+                void save(next);
+              }}>{t.inheritButton}</button>
+            )}
+          </div>
+        ))}
+      </fieldset>
+    </details>
   );
 }
 
