@@ -255,18 +255,43 @@ pub async fn device_battery(receiver_id: &str, slot: u8) -> Result<Option<Batter
 
 async fn read_battery(feature: &UnifiedBatteryFeature) -> Option<Battery> {
     let info = with_timeout(feature.get_battery_info()).await.ok()?;
-    Some(Battery {
-        percent: (info.charging_percentage > 0).then_some(info.charging_percentage),
-        level: match info.level {
-            BatteryLevel::Critical => "critical",
-            BatteryLevel::Low => "low",
-            BatteryLevel::Good => "good",
-            _ => "full",
+    // Only zero is ambiguous: level-only devices use it as a placeholder.
+    let reports_percent = info.charging_percentage != 0
+        || with_timeout(feature.get_battery_capabilities())
+            .await
+            .is_ok_and(|caps| caps.percentage);
+    battery_reading(
+        info.charging_percentage,
+        reports_percent,
+        info.level,
+        info.status,
+    )
+}
+
+fn battery_reading(
+    percentage: u8,
+    reports_percent: bool,
+    level: BatteryLevel,
+    status: BatteryStatus,
+) -> Option<Battery> {
+    let percent = (reports_percent && percentage <= 100).then_some(percentage);
+    let level = match level {
+        BatteryLevel::Critical => "critical",
+        BatteryLevel::Low => "low",
+        BatteryLevel::Good => "good",
+        BatteryLevel::Full => "full",
+        // Use the battery gauge's display bands when no level is available.
+        _ => match percent? {
+            0..=5 => "critical",
+            6..=20 => "low",
+            100 => "full",
+            _ => "good",
         },
-        charging: matches!(
-            info.status,
-            BatteryStatus::Charging | BatteryStatus::ChargingSlow
-        ),
+    };
+    Some(Battery {
+        percent,
+        level,
+        charging: matches!(status, BatteryStatus::Charging | BatteryStatus::ChargingSlow),
     })
 }
 
@@ -276,5 +301,23 @@ async fn with_timeout<T, E: std::fmt::Display>(
     match timeout(REQUEST_TIMEOUT, fut).await {
         Ok(result) => result.map_err(|e| e.to_string()),
         Err(_) => Err("the device did not answer (is it awake?)".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BatteryLevel, BatteryStatus, battery_reading};
+
+    #[test]
+    fn battery_accepts_percentages_and_levels_independently() {
+        let status = BatteryStatus::Discharging;
+        let unknown = BatteryLevel::try_from(0).unwrap();
+        let percent_only = battery_reading(80, true, unknown, status).unwrap();
+        assert_eq!((percent_only.percent, percent_only.level), (Some(80), "good"));
+        let empty = battery_reading(0, true, unknown, status).unwrap();
+        assert_eq!((empty.percent, empty.level), (Some(0), "critical"));
+        let level_only = battery_reading(0, false, BatteryLevel::Low, status).unwrap();
+        assert_eq!((level_only.percent, level_only.level), (None, "low"));
+        assert!(battery_reading(0, false, unknown, status).is_none());
     }
 }

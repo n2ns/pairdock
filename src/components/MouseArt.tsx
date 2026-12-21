@@ -11,7 +11,9 @@ export const partForControl: Record<number, MousePart> = {
   0x51: "right",
   0x52: "middle",
   0x53: "back",
+  0x54: "back",
   0x56: "forward",
+  0x57: "forward",
 };
 
 interface Props {

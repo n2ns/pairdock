@@ -420,7 +420,7 @@ impl HidppChannel {
             let max = self.max_software_id.load(Ordering::SeqCst);
             U4::from_lo(
                 self.software_id
-                    .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |old| {
+                    .try_update(Ordering::SeqCst, Ordering::SeqCst, |old| {
                         Some(if old & 0x0f >= max {
                             0x01
                         } else {
@@ -446,7 +446,7 @@ impl HidppChannel {
     ///
     /// If no response is expected/required, use [`Self::send_and_forget`].
     ///
-    /// The future resolves to `Ok(None)` if no response was received.
+    /// Returns [`ChannelError::NoResponse`] if the reader has stopped.
     pub async fn send(
         &self,
         msg: HidppMessage,
@@ -458,13 +458,18 @@ impl HidppChannel {
 
         let (sender, receiver) = oneshot::channel::<HidppMessage>();
 
-        self.pending_messages
-            .lock()
-            .unwrap()
-            .push_back(PendingMessage {
+        {
+            let mut pending = self.pending_messages.lock().unwrap();
+            // The reader clears this queue on failure. Do not enqueue a
+            // request after the last possible wakeup.
+            if self.is_closed() {
+                return Err(ChannelError::NoResponse);
+            }
+            pending.push_back(PendingMessage {
                 response_predicate: Box::new(response_predicate),
                 sender,
             });
+        }
 
         self.send_and_forget(msg).await?;
 
@@ -476,6 +481,9 @@ impl HidppChannel {
     ///
     /// If a response is expected, use [`Self::send`],
     pub async fn send_and_forget(&self, msg: HidppMessage) -> Result<(), ChannelError> {
+        if self.is_closed() {
+            return Err(ChannelError::NoResponse);
+        }
         if !self.supports_msg(&msg) {
             return Err(ChannelError::MessageTypeNotSupported);
         }
@@ -624,6 +632,23 @@ mod tests {
 
     fn same_request(msg: &HidppMessage) -> bool {
         matches!(msg, HidppMessage::Short(d) if d[..5] == [0x02, 0x08, 0x1a, 0x00, 0x00])
+    }
+
+    #[test]
+    fn closed_channel_rejects_new_requests_without_queuing_them() {
+        let chan = futures::executor::block_on(HidppChannel::from_raw_channel(EchoDevice {
+            writes: Mutex::new(0),
+            unanswered: vec![1],
+            inbox: Arc::default(),
+        }))
+        .unwrap();
+        chan.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+        let request = HidppMessage::Short([0x02, 0x08, 0x1a, 0x00, 0x00, 0x00]);
+        assert!(matches!(
+            chan.send(request, same_request).now_or_never(),
+            Some(Err(super::ChannelError::NoResponse))
+        ));
+        assert!(chan.pending_messages.lock().unwrap().is_empty());
     }
 
     #[test]

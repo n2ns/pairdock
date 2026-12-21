@@ -7,7 +7,7 @@
 //! configuration every time a device comes online.
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashMap,
     sync::Arc,
     time::Duration,
 };
@@ -23,7 +23,11 @@ use hidpp::{
     },
     receiver::{Receiver, bolt},
 };
-use tokio::{sync::watch, task::JoinHandle, time::timeout};
+use tokio::{
+    sync::watch,
+    task::JoinHandle,
+    time::{Instant, timeout},
+};
 
 use crate::{
     config::{ButtonAction, Config},
@@ -168,9 +172,9 @@ async fn run_bolt(
     }
 
     let mut devices: HashMap<u8, LiveDevice> = HashMap::new();
-    // Online devices that could not be reached, so their buttons may still
-    // carry settings that stopping cannot restore.
-    let mut unreached: HashSet<u8> = HashSet::new();
+    // Slots that were announced online but did not finish initialization.
+    // Keep the model and next attempt until they respond or go offline.
+    let mut unreached: HashMap<u8, (u16, Instant)> = HashMap::new();
 
     // The receiver announces every paired device with a connection
     // notification, which the loop below handles like any other.
@@ -218,18 +222,35 @@ async fn run_bolt(
                     let current = config.borrow().clone();
                     device.apply(&current).await;
                 }
+                // Retry one slot per tick so a silent device cannot monopolize the receiver.
+                if let Some((&index, &(wpid, due))) = unreached.iter().min_by_key(|(_, (_, due))| *due)
+                    && due <= Instant::now()
+                    && events.is_empty()
+                    && !*stop.borrow()
+                {
+                    let applied = tokio::select! {
+                        biased;
+                        _ = stopped(&mut stop) => break,
+                        result = attach(&chan, &mut devices, index, wpid, &config, &injector) => result,
+                    };
+                    if applied {
+                        unreached.remove(&index);
+                    } else {
+                        unreached.insert(index, (wpid, Instant::now() + RESCAN_INTERVAL));
+                    }
+                }
             },
             event = events.recv() => {
                 let Ok(event) = event else { break };
                 if let bolt::Event::DeviceConnection(conn) = event {
+                    devices.remove(&conn.index);
                     if conn.online {
                         if attach(&chan, &mut devices, conn.index, conn.wpid, &config, &injector).await {
                             unreached.remove(&conn.index);
                         } else {
-                            unreached.insert(conn.index);
+                            unreached.insert(conn.index, (conn.wpid, Instant::now() + RESCAN_INTERVAL));
                         }
                     } else {
-                        devices.remove(&conn.index);
                         unreached.remove(&conn.index);
                     }
                 }
@@ -238,18 +259,22 @@ async fn run_bolt(
                 if changed.is_err() { break; }
                 let current = config.borrow_and_update().clone();
                 for device in devices.values() {
-                    device.apply(&current).await;
+                    if device.apply(&current).await {
+                        unreached.remove(&device.index);
+                    }
                 }
             },
             _ = stopped(&mut stop) => break,
         }
     }
 
+    // Open devices are restored below even if their first assignment failed.
+    unreached.retain(|index, _| !devices.contains_key(index));
     // Devices announced but not handled yet were not restored either.
     while let Ok(event) = events.try_recv() {
         if let bolt::Event::DeviceConnection(conn) = event {
             if conn.online {
-                unreached.insert(conn.index);
+                unreached.insert(conn.index, (conn.wpid, Instant::now()));
             } else {
                 unreached.remove(&conn.index);
             }
@@ -271,8 +296,7 @@ async fn restore(devices: impl IntoIterator<Item = &LiveDevice>) -> bool {
         .all(|answered| answered)
 }
 
-/// (Re-)initializes a device that just came online. Returns whether the
-/// device answered.
+/// Initialize a new connection or retry its first assignment using the same listener.
 async fn attach(
     chan: &Arc<HidppChannel>,
     devices: &mut HashMap<u8, LiveDevice>,
@@ -281,23 +305,26 @@ async fn attach(
     config: &watch::Receiver<Config>,
     injector: &Injector,
 ) -> bool {
-    devices.remove(&index);
-    match LiveDevice::open(Arc::clone(chan), index, wpid, config.clone(), injector.clone()).await {
-        Ok(Some(device)) => {
-            let current = config.borrow().clone();
-            let answered = device.apply(&current).await;
-            devices.insert(index, device);
-            answered
-        },
-        Ok(None) => {
-            tracing::debug!("device {index} has no reprogrammable controls");
-            true
-        },
-        Err(err) => {
-            tracing::warn!("could not initialize device {index}: {err}");
-            false
-        },
+    if let std::collections::hash_map::Entry::Vacant(entry) = devices.entry(index) {
+        match LiveDevice::open(Arc::clone(chan), index, wpid, config.clone(), injector.clone()).await {
+            Ok(Some(device)) => {
+                // Keep the device available to restore if a retry is interrupted.
+                entry.insert(device);
+            },
+            Ok(None) => {
+                tracing::debug!("device {index} has no reprogrammable controls");
+                return true;
+            },
+            Err(err) => {
+                tracing::warn!("could not initialize device {index}: {err}");
+                return false;
+            },
+        }
     }
+    let current = config.borrow().clone();
+    let applied = devices[&index].apply(&current).await;
+    // The normal liveness tick already retries individual keyboard writes.
+    applied || wpid == K98M
 }
 
 /// A connected device with reprogrammable controls.
@@ -396,7 +423,7 @@ impl LiveDevice {
     }
 
     /// Brings every control's reporting in line with `config`. Returns false
-    /// if the device stopped answering.
+    /// if the device rejected a request or stopped answering.
     async fn apply(&self, config: &Config) -> bool {
         if self.wpid == K98M {
             let app = config
@@ -406,6 +433,7 @@ impl LiveDevice {
                 .and_then(|_| crate::foreground::executable());
             return self.apply_keyboard(config, app.as_deref()).await;
         }
+        let mut applied = true;
         for control in &self.controls {
             let action = config.action(self.wpid, control.cid);
             let divertable = control.flags.has(ControlFlags::DIVERTABLE);
@@ -439,11 +467,14 @@ impl LiveDevice {
             let request = self.reprog.set_reporting(control.cid, divert, None, None, remap);
             match timeout(REQUEST_TIMEOUT, request).await {
                 Ok(Ok(())) => {},
-                Ok(Err(err)) => tracing::warn!(
-                    "device {}: could not configure control {:#06x}: {err}",
-                    self.index,
-                    control.cid
-                ),
+                Ok(Err(err)) => {
+                    applied = false;
+                    tracing::warn!(
+                        "device {}: could not configure control {:#06x}: {err}",
+                        self.index,
+                        control.cid
+                    );
+                },
                 // An asleep device would let every remaining control time out
                 // as well; it is configured again when it comes back online.
                 Err(_) => {
@@ -452,7 +483,7 @@ impl LiveDevice {
                 },
             }
         }
-        true
+        applied
     }
 }
 
@@ -748,6 +779,7 @@ mod tests {
     /// Triggering device arrival announces the devices in `online`.
     struct ScriptedReceiver {
         reject_once: std::sync::atomic::AtomicBool,
+        skip_first_ping: AtomicBool,
         answering: Vec<u8>,
         online: Vec<u8>,
         sent: Arc<Mutex<Vec<Vec<u8>>>>,
@@ -759,6 +791,7 @@ mod tests {
             let sent = Arc::new(Mutex::new(Vec::new()));
             let receiver = Self {
                 reject_once: false.into(),
+                skip_first_ping: false.into(),
                 answering,
                 online,
                 sent: Arc::clone(&sent),
@@ -780,6 +813,9 @@ mod tests {
 
         async fn write_report(&self, src: &[u8]) -> Result<usize, Box<dyn Error + Sync + Send>> {
             self.sent.lock().unwrap().push(src.to_vec());
+            if src[1] != 0xff && self.skip_first_ping.swap(false, Ordering::SeqCst) {
+                return Ok(src.len());
+            }
             let (queue, ready) = &self.inbox;
             let mut queue = queue.lock().unwrap();
             if src[1] == 0xff && src[2] == 0x80 && src[3] == 0x02 {
@@ -847,6 +883,37 @@ mod tests {
             keyboard_state: watch::channel(Default::default()).0,
             listener: tokio::spawn(async {}),
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn mouse_retries_rejected_assignment_without_reopening_the_slot() {
+        let (receiver, sent) = ScriptedReceiver::new(vec![1], vec![]);
+        receiver.reject_once.store(true, Ordering::SeqCst);
+        let chan = Arc::new(HidppChannel::from_raw_channel(receiver).await.unwrap());
+        let mouse = live_device(&chan, 1, 1);
+        let listener = mouse.listener.id();
+        let mut devices = [(1, mouse)].into();
+        let (_, config) = watch::channel(Config::default());
+        let injector = Injector(std::sync::mpsc::channel().0);
+        for expected in [false, true] {
+            assert_eq!(
+                super::attach(&chan, &mut devices, 1, 0xb02a, &config, &injector).await,
+                expected
+            );
+            assert_eq!(devices[&1].listener.id(), listener);
+        }
+        assert_eq!(sent_to(&sent, 1), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn mouse_restore_reports_rejection_and_continues() {
+        let (receiver, sent) = ScriptedReceiver::new(vec![1], vec![]);
+        receiver.reject_once.store(true, Ordering::SeqCst);
+        let chan = Arc::new(HidppChannel::from_raw_channel(receiver).await.unwrap());
+        let mouse = live_device(&chan, 1, 2);
+        assert!(!restore([&mouse]).await);
+        assert_eq!(sent_to(&sent, 1), 2);
+        assert!(restore([&mouse]).await);
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -1020,8 +1087,8 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_device_that_never_answered_is_not_reported_as_restored() {
-        let (receiver, _sent) = ScriptedReceiver::new(vec![], vec![1]);
+    async fn stopping_interrupts_a_retry_without_reporting_the_silent_device_as_restored() {
+        let (receiver, sent) = ScriptedReceiver::new(vec![], vec![1]);
         let chan = Arc::new(HidppChannel::from_raw_channel(receiver).await.unwrap());
         let Some(Receiver::Bolt(bolt)) = detect(Arc::clone(&chan)) else {
             panic!("not detected as a Bolt receiver");
@@ -1031,10 +1098,14 @@ mod tests {
         let (stop_tx, stop_rx) = watch::channel(false);
         let task = tokio::spawn(run_bolt(chan, bolt, config_rx, stop_rx, Injector::spawn()));
 
-        // Device 1 is announced online but never answers, so it is not attached.
-        tokio::time::sleep(Duration::from_secs(3)).await;
+        // Stop during the retry, before its two-second request timeout.
+        tokio::time::timeout(Duration::from_secs(9), async {
+            while sent_to(&sent, 1) < 2 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }).await.expect("missing retry");
         stop_tx.send_replace(true);
-        let restored = tokio::time::timeout(Duration::from_secs(3), task).await.unwrap().unwrap();
+        let restored = tokio::time::timeout(Duration::from_secs(1), task).await.unwrap().unwrap();
         assert!(!restored, "a device that was never reached was reported as restored");
     }
 
@@ -1059,22 +1130,28 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn a_device_online_at_startup_is_initialized_once() {
-        let (receiver, sent) = ScriptedReceiver::new(vec![], vec![1]);
+    async fn a_device_that_misses_its_first_ping_is_retried_without_reconnecting() {
+        let (receiver, sent) = ScriptedReceiver::new(vec![1], vec![1]);
+        receiver.skip_first_ping.store(true, Ordering::SeqCst);
         let chan = Arc::new(HidppChannel::from_raw_channel(receiver).await.unwrap());
         let Some(Receiver::Bolt(bolt)) = detect(Arc::clone(&chan)) else {
             panic!("not detected as a Bolt receiver");
         };
 
         let (_config_tx, config_rx) = watch::channel(Config::default());
-        let (_stop_tx, stop_rx) = watch::channel(false);
+        let (stop_tx, stop_rx) = watch::channel(false);
         let task = tokio::spawn(run_bolt(chan, bolt, config_rx, stop_rx, Injector::spawn()));
 
-        // The device never answers, so each initialization is one request
-        // that times out after two seconds.
-        tokio::time::sleep(Duration::from_secs(5)).await;
-        task.abort();
+        // Only one attempt until the first timeout and the retry delay have elapsed.
+        tokio::time::sleep(Duration::from_secs(3)).await;
         assert_eq!(sent_to(&sent, 1), 1);
+        tokio::time::timeout(Duration::from_secs(6), async {
+            while sent_to(&sent, 1) < 3 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }).await.expect("expected another ping followed by feature discovery");
+        stop_tx.send_replace(true);
+        assert!(task.await.unwrap());
     }
 
     /// A Bolt receiver that never answers and can be "unplugged", after which

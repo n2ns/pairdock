@@ -206,8 +206,7 @@ pub struct BatteryInfo {
 
     /// The current (approximate) level of the battery.
     ///
-    /// This can only reach values present in
-    /// [`BatteryCapabilities::reported_levels`].
+    /// Percentage-only devices report [`BatteryLevel::Unknown`].
     pub level: BatteryLevel,
 
     /// The current charging status of the battery.
@@ -220,6 +219,8 @@ pub struct BatteryInfo {
 #[non_exhaustive]
 #[repr(u8)]
 pub enum BatteryLevel {
+    /// No coarse level is reported.
+    Unknown = 0,
     Critical = 1,
     Low = 1 << 1,
     Good = 1 << 2,

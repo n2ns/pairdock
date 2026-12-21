@@ -32,7 +32,7 @@ pub type DiscoveredDevices = Arc<Mutex<HashMap<[u8; 6], Discovered>>>;
 /// A running pairing session. The channel has to outlive the session.
 pub struct PairingSession {
     pub session: BoltPairing,
-    pub _chan: Arc<HidppChannel>,
+    pub chan: Arc<HidppChannel>,
     pub discovered: DiscoveredDevices,
 }
 
@@ -193,10 +193,11 @@ mod tests {
         assert!(!current.exists());
     }
 
-    /// A Bolt receiver that echoes every request until it is told to stop
-    /// answering.
+    /// A Bolt receiver with a keyboard in slot 1 that otherwise echoes requests.
+    #[derive(Default)]
     struct Receiver {
         silent: Arc<AtomicBool>,
+        unpaired: Arc<AtomicBool>,
         inbox: (Mutex<VecDeque<Vec<u8>>>, Condvar),
     }
 
@@ -213,7 +214,22 @@ mod tests {
         async fn write_report(&self, src: &[u8]) -> Result<usize, Box<dyn Error + Sync + Send>> {
             if !self.silent.load(Ordering::SeqCst) {
                 let (queue, ready) = &self.inbox;
-                queue.lock().unwrap().push_back(src.to_vec());
+                let mut reply = src.to_vec();
+                if src[2..5] == [0x83, 0xb5, 0x51] {
+                    reply.resize(20, 0);
+                    reply[0] = 0x11;
+                    reply[5..12].copy_from_slice(&[1, 0x8e, 0xb3, 0x01, 0x23, 0x45, 0xab]);
+                } else if src[2..5] == [0x83, 0xb5, 0x52] {
+                    // A late keyboard response arrives just before the requested mouse.
+                    reply.resize(20, 0);
+                    reply[0] = 0x11;
+                    reply[4..8].copy_from_slice(&[0x51, 1, 0x8e, 0xb3]);
+                    queue.lock().unwrap().push_back(reply.clone());
+                    reply[4..8].copy_from_slice(&[0x52, 2, 0x34, 0xb0]);
+                } else if src[2..6] == [0x82, 0xc1, 3, 1] {
+                    self.unpaired.store(true, Ordering::SeqCst);
+                }
+                queue.lock().unwrap().push_back(reply);
                 ready.notify_all();
             }
             Ok(src.len())
@@ -246,12 +262,41 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn late_keyboard_reply_does_not_replace_the_mouse_in_slot_two() {
+        let chan = Arc::new(HidppChannel::from_raw_channel(Receiver::default()).await.unwrap());
+        let Some(hidpp::receiver::Receiver::Bolt(bolt)) = detect(chan) else {
+            panic!("not detected as a Bolt receiver");
+        };
+        let mouse = tokio::time::timeout(Duration::from_secs(1), bolt.get_device_pairing_information(2))
+            .await.unwrap().unwrap();
+        assert_eq!(mouse.kind, hidpp::receiver::bolt::DeviceKind::Mouse);
+        assert_eq!(mouse.wpid, 0xb034);
+    }
+
+    #[tokio::test]
+    async fn unpair_requires_the_same_device_in_the_slot() {
+        use crate::commands::unpair_checked;
+
+        let receiver = Receiver::default();
+        let removed = Arc::clone(&receiver.unpaired);
+        let chan = Arc::new(HidppChannel::from_raw_channel(receiver).await.unwrap());
+        let Some(hidpp::receiver::Receiver::Bolt(bolt)) = detect(chan) else {
+            panic!("not detected as a Bolt receiver");
+        };
+        assert!(unpair_checked(&bolt, 1, 0xb38e, "012345AC").await.is_err());
+        assert!(unpair_checked(&bolt, 1, 0xb02a, "012345AB").await.is_err());
+        assert!(!removed.load(Ordering::SeqCst));
+        unpair_checked(&bolt, 1, 0xb38e, "012345AB").await.unwrap();
+        assert!(removed.load(Ordering::SeqCst));
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn quitting_while_pairing_is_bounded() {
         let silent = Arc::new(AtomicBool::new(false));
         let receiver = Receiver {
             silent: Arc::clone(&silent),
-            inbox: Default::default(),
+            ..Default::default()
         };
         let chan = Arc::new(HidppChannel::from_raw_channel(receiver).await.unwrap());
         let Some(hidpp::receiver::Receiver::Bolt(bolt)) = detect(Arc::clone(&chan)) else {
@@ -264,7 +309,7 @@ mod tests {
             engine: Mutex::new(None),
             pairing: tokio::sync::Mutex::new(Some(PairingSession {
                 session,
-                _chan: chan,
+                chan,
                 discovered: Default::default(),
             })),
             update: tokio::sync::Mutex::new(None),

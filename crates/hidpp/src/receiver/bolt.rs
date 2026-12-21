@@ -141,6 +141,10 @@ impl Receiver {
                     },
                     // Device discovery
                     0x4f => {
+                        let v10::Message::Long(_, payload) = parsed else {
+                            return;
+                        };
+                        let counter = u16::from_le_bytes([payload[0], payload[1]]);
                         match payload[2] {
                             // Device data
                             0 => {
@@ -149,27 +153,19 @@ impl Receiver {
                                 };
 
                                 emitter.emit(Event::DeviceDiscoveryDeviceDetails {
-                                    counter: payload[0] as u16 + payload[1] as u16 * 256,
+                                    counter,
                                     kind,
                                     wpid: u16::from_le_bytes(payload[5..=6].try_into().unwrap()),
                                     address: payload[7..=12].try_into().unwrap(),
                                     authentication: payload[15],
                                 });
                             },
-                            // Device name
-                            1 => {
-                                let Ok(name) =
-                                    str::from_utf8(&payload[4..(4 + payload[3] as usize)])
-                                else {
-                                    return;
-                                };
-
-                                emitter.emit(Event::DeviceDiscoveryDeviceName {
-                                    counter: payload[0] as u16 + payload[1] as u16 * 256,
-                                    name: name.to_string(),
-                                });
+                            part => {
+                                let data = payload[3..].try_into().unwrap();
+                                if let Some(event) = discovery_name(counter, part, data) {
+                                    emitter.emit(event);
+                                }
                             },
-                            _ => (),
                         }
                     },
                     // Device discovery status
@@ -247,17 +243,19 @@ impl Receiver {
         self.emitter.create_receiver()
     }
 
-    /// Queries the current information about what notifications are enabled.
-    pub async fn get_notification_state(&self) -> Result<NotificationState, ReceiverError> {
-        let response = self
-            .chan
+    async fn notification_flags(&self) -> Result<[u8; 3], Hidpp10Error> {
+        self.chan
             .read_register(
                 RECEIVER_DEVICE_INDEX,
                 Register::Notifications.into(),
                 [0u8; 3],
             )
-            .await?;
+            .await
+    }
 
+    /// Queries the current information about what notifications are enabled.
+    pub async fn get_notification_state(&self) -> Result<NotificationState, ReceiverError> {
+        let response = self.notification_flags().await?;
         Ok(NotificationState {
             wireless_notifications: (response[1] & 1) != 0,
         })
@@ -269,16 +267,9 @@ impl Receiver {
         &self,
         state: NotificationState,
     ) -> Result<(), ReceiverError> {
+        let flags = state.apply(self.notification_flags().await?);
         self.chan
-            .write_register(RECEIVER_DEVICE_INDEX, Register::Notifications.into(), [
-                0,
-                if state.wireless_notifications {
-                    1
-                } else {
-                    0
-                },
-                0,
-            ])
+            .write_register(RECEIVER_DEVICE_INDEX, Register::Notifications.into(), flags)
             .await?;
 
         Ok(())
@@ -487,8 +478,8 @@ impl Receiver {
     ///
     /// While device discovery is enabled,
     /// [`Event::DeviceDiscoveryDeviceDetails`] and
-    /// [`Event::DeviceDiscoveryDeviceName`] events are emitted for every
-    /// discovered device.
+    /// either [`Event::DeviceDiscoveryDeviceName`] or a series of
+    /// [`Event::DeviceDiscoveryNameFragment`] events are emitted for each device.
     pub async fn discover_devices(&self, timeout: Option<u8>) -> Result<(), ReceiverError> {
         self.chan
             .write_register(RECEIVER_DEVICE_INDEX, Register::DeviceDiscovery.into(), [
@@ -513,6 +504,23 @@ impl Receiver {
     }
 }
 
+fn discovery_name(counter: u16, part: u8, data: [u8; 14]) -> Option<Event> {
+    // Only the first part has a length byte. A UTF-8 character can span reports.
+    if part == 1
+        && let Some(bytes) = data[1..].get(..usize::from(data[0]))
+    {
+        return Some(Event::DeviceDiscoveryDeviceName {
+            counter,
+            name: str::from_utf8(bytes).ok()?.to_string(),
+        });
+    }
+    Some(Event::DeviceDiscoveryNameFragment {
+        counter,
+        part,
+        data,
+    })
+}
+
 impl Drop for Receiver {
     fn drop(&mut self) {
         self.chan.remove_msg_listener(self.msg_listener_hdl);
@@ -528,6 +536,13 @@ impl Drop for Receiver {
 pub struct NotificationState {
     /// Whether the receiver sends device arrival/removal notifications.
     pub wireless_notifications: bool,
+}
+
+impl NotificationState {
+    fn apply(self, mut flags: [u8; 3]) -> [u8; 3] {
+        flags[1] = (flags[1] & !1) | u8::from(self.wireless_notifications);
+        flags
+    }
 }
 
 /// Represents information about a paired device.
@@ -598,8 +613,7 @@ pub enum Event {
     /// [`Receiver::discover_devices`].
     ///
     /// This event contains device details, including its address required to
-    /// start pairing. The [`Event::DeviceDiscoveryDeviceName`] event will also
-    /// be emitted and contains the device name.
+    /// start pairing. The name arrives separately, possibly in fragments.
     DeviceDiscoveryDeviceDetails {
         /// The incrementing event counter. This can be used to map
         /// [`Event::DeviceDiscoveryDeviceDetails`] and
@@ -625,7 +639,7 @@ pub enum Event {
     /// Is emitted many times for every device discovered using
     /// [`Receiver::discover_devices`].
     ///
-    /// This event only contains the device name. Device details will be
+    /// This event contains a name that fits in one report. Device details will be
     /// provided using the [`Event::DeviceDiscoveryDeviceDetails`] event.
     DeviceDiscoveryDeviceName {
         /// The incrementing event counter. This can be used to map
@@ -634,6 +648,14 @@ pub enum Event {
         counter: u16,
 
         name: String,
+    },
+
+    /// A long discovery name. Part 1 carries the total byte length and 13
+    /// name bytes. Subsequent parts carry up to 14 more bytes each.
+    DeviceDiscoveryNameFragment {
+        counter: u16,
+        part: u8,
+        data: [u8; 14],
     },
 
     /// Is emitted whenever the status of a pairing process changes.
@@ -743,4 +765,42 @@ pub enum PairingPasskeyPressType {
     Initialization = 0x00,
     Keypress = 0x01,
     Submit = 0x04,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Event, NotificationState, discovery_name};
+
+    #[test]
+    fn wireless_notifications_preserve_other_flags() {
+        let enabled = NotificationState {
+            wireless_notifications: true,
+        };
+        let disabled = NotificationState {
+            wireless_notifications: false,
+        };
+        assert_eq!(enabled.apply([0xaa, 0x08, 0x55]), [0xaa, 0x09, 0x55]);
+        assert_eq!(disabled.apply([0xaa, 0x09, 0x55]), [0xaa, 0x08, 0x55]);
+    }
+
+    #[test]
+    fn discovery_name_respects_report_capacity() {
+        let mut data = *b"\x0eAlto Keys K98";
+        for length in 0..=u8::MAX {
+            data[0] = length;
+            let event = discovery_name(42, 1, data).unwrap();
+            if length <= 13 {
+                let Event::DeviceDiscoveryDeviceName { name, .. } = event else {
+                    panic!("expected a complete name");
+                };
+                assert_eq!(name, &"Alto Keys K98"[..usize::from(length)]);
+            } else {
+                assert_eq!(event, Event::DeviceDiscoveryNameFragment {
+                    counter: 42,
+                    part: 1,
+                    data,
+                });
+            }
+        }
+    }
 }

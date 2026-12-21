@@ -126,6 +126,11 @@ impl Drop for HidappChannel {
     }
 }
 
+// write_report can pad short requests for receivers with only a long collection.
+fn supported_reports(short: bool, long: bool) -> (bool, bool) {
+    (short || long, long)
+}
+
 #[async_trait]
 impl RawHidChannel for HidappChannel {
     fn vendor_id(&self) -> u16 {
@@ -173,7 +178,7 @@ impl RawHidChannel for HidappChannel {
     }
 
     fn supports_short_long_hidpp(&self) -> Option<(bool, bool)> {
-        Some((self.short.is_some(), self.long.is_some()))
+        Some(supported_reports(self.short.is_some(), self.long.is_some()))
     }
 
     async fn get_report_descriptor(
@@ -181,5 +186,15 @@ impl RawHidChannel for HidappChannel {
         _buf: &mut [u8],
     ) -> Result<usize, Box<dyn Error + Sync + Send>> {
         Err("report descriptors are not needed: support is known from the HID usage".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn long_collection_also_accepts_short_requests() {
+        assert_eq!(super::supported_reports(false, true), (true, true));
+        assert_eq!(super::supported_reports(true, false), (true, false));
+        assert_eq!(super::supported_reports(false, false), (false, false));
     }
 }

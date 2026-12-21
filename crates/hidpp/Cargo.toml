@@ -13,10 +13,10 @@ thiserror = "2.0.21"
 hidreport = "0.6.0"
 futures = "0.3.34"
 async-trait = "0.1.92"
-rand = "0.10.3"
+rand = "0.10.5"
 lazy_static = "1.5.1"
 num_enum = "0.7.6"
 async-channel = "2.5.0"
-serde = { version = "1.0.229", features = ["derive"], optional = true }
+serde = { version = "1.0.230", features = ["derive"], optional = true }
 hex = "0.4.3"
 derive_builder = "0.20.2"

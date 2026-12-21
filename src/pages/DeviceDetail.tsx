@@ -328,7 +328,6 @@ function ActionEditor({
   const hints = {
     default: app ? t.keyInherit : t.actionDefaultHint,
     remap: t.actionRemapHint,
-    shortcut: t.actionShortcutHint,
     disabled: t.actionDisabledHint,
   };
 

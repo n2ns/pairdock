@@ -95,7 +95,7 @@ interface Backend {
   listReceivers(): Promise<ReceiverSummary[]>;
   deviceDetails(receiverId: string, slot: number): Promise<DeviceDetails>;
   deviceBattery(receiverId: string, slot: number): Promise<Battery | null>;
-  unpair(receiverId: string, slot: number): Promise<void>;
+  unpair(receiverId: string, device: PairedDevice): Promise<void>;
   startPairing(receiverId: string): Promise<void>;
   pairDevice(address: Address): Promise<void>;
   stopPairing(): Promise<void>;
@@ -127,7 +127,7 @@ const tauriBackend: Backend = {
   listReceivers: () => invoke("list_receivers"),
   deviceDetails: (receiverId, slot) => invoke("device_details", { receiverId, slot }),
   deviceBattery: (receiverId, slot) => invoke("device_battery", { receiverId, slot }),
-  unpair: (receiverId, slot) => invoke("unpair", { receiverId, slot }),
+  unpair: (receiverId, { slot, wpid, unitId }) => invoke("unpair", { receiverId, slot, wpid, unitId }),
   startPairing: (receiverId) => invoke("start_pairing", { receiverId }),
   pairDevice: (address) => invoke("pair_device", { address }),
   stopPairing: () => invoke("stop_pairing"),
@@ -207,9 +207,14 @@ const demoBackend: Backend = {
     if (slot === 1) return { percent: 86, level: "good", charging: false };
     return slot === 2 || slot === 3 ? { percent: 80, level: "good", charging: false } : null;
   },
-  async unpair(_receiverId, slot) {
+  async unpair(receiverId, { slot, wpid, unitId }) {
     await wait(300);
-    demoReceivers[0].devices = demoReceivers[0].devices.filter((d) => d.slot !== slot);
+    const receiver = demoReceivers.find((r) => r.id === receiverId);
+    const current = receiver?.devices.find((d) => d.slot === slot);
+    if (!receiver || !current || current.wpid !== wpid || current.unitId !== unitId) {
+      throw new Error("Device changed. Refresh the device list.");
+    }
+    receiver.devices = receiver.devices.filter((d) => d.slot !== slot);
   },
   async startPairing() {
     demoClear();

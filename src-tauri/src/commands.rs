@@ -1,6 +1,6 @@
 //! Commands invoked by the frontend.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use pairdock_core::{
     config::{ButtonAction, Config},
@@ -10,9 +10,10 @@ use pairdock_core::{
     pairing::{BoltPairing, PairingEvent},
 };
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_updater::UpdaterExt;
+use tokio::time::timeout;
 
 use crate::{
     RESTORE_LIMIT,
@@ -39,9 +40,33 @@ pub async fn device_battery(receiver_id: String, slot: u8) -> Result<Option<Batt
 }
 
 #[tauri::command]
-pub async fn unpair(receiver_id: String, slot: u8) -> Result<(), String> {
+pub async fn unpair(receiver_id: String, slot: u8, wpid: u16, unit_id: String) -> Result<(), String> {
     let (_chan, bolt) = inventory::open_bolt(&receiver_id).await?;
-    bolt.unpair_device(slot).await.map_err(|e| e.to_string())
+    unpair_checked(&bolt, slot, wpid, &unit_id).await
+}
+
+/// A slot may have been reused while the window was in the tray.
+pub(crate) async fn unpair_checked(
+    bolt: &hidpp::receiver::bolt::Receiver,
+    slot: u8,
+    wpid: u16,
+    unit_id: &str,
+) -> Result<(), String> {
+    if !(1..=6).contains(&slot) {
+        return Err("Invalid receiver slot".into());
+    }
+    let limit = Duration::from_secs(2);
+    let info = timeout(limit, bolt.get_device_pairing_information(slot))
+        .await
+        .map_err(|_| "Timed out checking the paired device")?
+        .map_err(|e| e.to_string())?;
+    if info.wpid != wpid || format!("{:08X}", u32::from_be_bytes(info.unit_id)) != unit_id {
+        return Err("Device changed. Refresh the device list.".into());
+    }
+    timeout(limit, bolt.unpair_device(slot))
+        .await
+        .map_err(|_| "Timed out removing the paired device")?
+        .map_err(|e| e.to_string())
 }
 
 /// Starts discovery on a receiver. Progress arrives as `pairing` events.
@@ -63,7 +88,24 @@ pub async fn start_pairing(
     tauri::async_runtime::spawn({
         let discovered = Arc::clone(&discovered);
         async move {
-            while let Ok(event) = events.recv().await {
+            // A disconnected receiver stops producing notifications without
+            // closing its event stream. Do not forward a previous session's events.
+            let state = app.state::<AppState>();
+            loop {
+                let received = timeout(Duration::from_secs(1), events.recv()).await;
+                let mut pairing = state.pairing.lock().await;
+                let Some(active) = pairing.as_ref() else { break };
+                if !Arc::ptr_eq(&active.discovered, &discovered) {
+                    break;
+                }
+                if active.chan.is_closed() || matches!(received, Ok(Err(_))) {
+                    pairing.take();
+                    let _ = app.emit(PAIRING_EVENT, PairingEvent::Failed {
+                        reason: "The receiver disconnected. Reconnect it and try again.".into(),
+                    });
+                    break;
+                }
+                let Ok(Ok(event)) = received else { continue };
                 if let PairingEvent::Discovered(device) = &event {
                     discovered
                         .lock()
@@ -77,7 +119,7 @@ pub async fn start_pairing(
 
     *pairing = Some(PairingSession {
         session,
-        _chan: chan,
+        chan,
         discovered,
     });
     Ok(())
@@ -209,7 +251,7 @@ pub async fn check_update(
         .updater_builder()
         .on_before_exit({
             let app = app.clone();
-            move || remove_tray(&app)
+            move || set_tray_visible(&app, false)
         })
         .build()
         .map_err(|e| e.to_string())?;
@@ -241,23 +283,28 @@ pub async fn install_update(app: AppHandle, state: State<'_, AppState>) -> Resul
         if let Some(marker) = &marker {
             let _ = std::fs::remove_file(marker);
         }
+        set_tray_visible(&app, true);
         state.restart_engine();
         return Err(err.to_string());
     }
     app.restart()
 }
 
-/// Removes the tray icon before the updater ends the process, which would
-/// otherwise leave a dead icon in the notification area.
-fn remove_tray(app: &AppHandle) {
+/// Hide the icon before exit, but keep its menu and handlers if launching
+/// the Windows installer fails after the updater's exit hook.
+fn set_tray_visible(app: &AppHandle, visible: bool) {
     let (done_tx, done_rx) = std::sync::mpsc::channel();
     let handle = app.clone();
     let queued = app.run_on_main_thread(move || {
-        drop(handle.remove_tray_by_id("main"));
+        if let Some(tray) = handle.tray_by_id("main")
+            && let Err(err) = tray.set_visible(visible)
+        {
+            tracing::warn!("could not change tray visibility: {err}");
+        }
         let _ = done_tx.send(());
     });
     if queued.is_ok() {
-        let _ = done_rx.recv_timeout(std::time::Duration::from_secs(1));
+        let _ = done_rx.recv_timeout(Duration::from_secs(1));
     }
 }
 

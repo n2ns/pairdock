@@ -114,6 +114,26 @@ fn is_rap_response(device: u8, msg_type: MessageType, address: u8, msg: &HidppMe
                 && raw[3] == address))
 }
 
+fn is_long_read_response(device: u8, address: u8, parameters: [u8; 3], msg: &HidppMessage) -> bool {
+    if !is_rap_response(device, MessageType::GetLongRegister, address, msg) {
+        return false;
+    }
+
+    // Bolt slot reads all use 0xb5. A late reply to another slot or name
+    // chunk must not consume the current request. Errors echo no parameters.
+    if device != 0xff || address != 0xb5 || !(0x50..=0x6f).contains(&parameters[0]) {
+        return true;
+    }
+    let response = Message::from(*msg);
+    if response.header().sub_id == MessageType::Error.into() {
+        return true;
+    }
+    let Message::Long(_, payload) = response else {
+        return false;
+    };
+    payload[1] == parameters[0] && (parameters[0] < 0x60 || payload[2] == parameters[1])
+}
+
 impl HidppChannel {
     /// Reads the data from a short 3-byte register using HID++1.0/RAP.
     pub async fn read_register(
@@ -207,7 +227,7 @@ impl HidppChannel {
                     data,
                 )
                 .into(),
-                move |raw| is_rap_response(device, MessageType::GetLongRegister, address, raw),
+                move |raw| is_long_read_response(device, address, parameters, raw),
             )
             .await?,
         );
@@ -366,4 +386,26 @@ pub enum Hidpp10Error {
     /// Indicates that a received response is not fully supported.
     #[error("the received response from the device is (partly) unsupported")]
     UnsupportedResponse,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{HidppMessage, LONG_REPORT_LENGTH, is_long_read_response};
+
+    #[test]
+    fn bolt_reads_reject_late_slot_and_name_chunk_replies() {
+        let reply = |sub, value| {
+            let mut data = [0; LONG_REPORT_LENGTH - 1];
+            data[..5].copy_from_slice(&[0xff, 0x83, 0xb5, sub, value]);
+            HidppMessage::Long(data)
+        };
+        let matches = |sub, chunk, msg| is_long_read_response(0xff, 0xb5, [sub, chunk, 0], &msg);
+        assert!(!matches(0x52, 0, reply(0x51, 1)));
+        assert!(matches(0x52, 0, reply(0x52, 2)));
+        assert!(!matches(0x62, 2, reply(0x61, 2)));
+        assert!(!matches(0x62, 2, reply(0x62, 1)));
+        assert!(matches(0x62, 2, reply(0x62, 2)));
+        let error = HidppMessage::Short([0xff, 0x8f, 0x83, 0xb5, 8, 0]);
+        assert!(matches(0x52, 0, error));
+    }
 }

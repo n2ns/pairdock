@@ -1,9 +1,11 @@
 import { customizable } from "../k98m";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 
 import {
   api,
+  isTauri,
   type Discovered,
   type PairedDevice,
   type PairingEvent,
@@ -28,16 +30,30 @@ export function PairWizard({ receiverId: preselected, onDone, onCustomize }: Pro
   const t = useStrings();
   const [receivers, setReceivers] = useState<ReceiverSummary[] | null>(null);
   const [receiverId, setReceiverId] = useState<string | null>(null);
-  const [phase, setPhase] = useState<Phase>("prepare");
+  const [phase, renderPhase] = useState<Phase>("prepare");
   const [discovered, setDiscovered] = useState<Discovered[]>([]);
-  const [device, setDevice] = useState<Discovered | null>(null);
+  const [address, setAddress] = useState<number[] | null>(null);
+  const device = address && (discovered.find((d) => sameAddress(d.address, address)) ?? null);
   const [prompt, setPrompt] = useState<PasskeyPrompt | null>(null);
   const [presses, setPresses] = useState(0);
   const [submitted, setSubmitted] = useState(false);
   const [slot, setSlot] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const phaseRef = useRef(phase);
-  phaseRef.current = phase;
+  // A request can fail after the window was hidden and a new search started.
+  const round = useRef(0);
+  function setPhase(next: Phase) {
+    phaseRef.current = next;
+    renderPhase(next);
+  }
+
+  function fail(reason: string) {
+    if (phaseRef.current !== "search" && phaseRef.current !== "confirm") return;
+    round.current++;
+    setError(reason);
+    setPhase("failed");
+    api.stopPairing().catch(() => {});
+  }
 
   useEffect(() => {
     api
@@ -52,17 +68,45 @@ export function PairWizard({ receiverId: preselected, onDone, onCustomize }: Pro
   }, []);
 
   useEffect(() => {
+    const stopSearch = () => {
+      if (phaseRef.current !== "search") return;
+      round.current++;
+      setPhase("prepare");
+      api.stopPairing().catch(() => {});
+    };
+    const visibilityChanged = () => {
+      if (document.hidden) stopSearch();
+    };
+    document.addEventListener("visibilitychange", visibilityChanged);
+    // Closing hides the window in the tray without unmounting the wizard.
+    const unlistenClose = isTauri
+      ? getCurrentWindow().onCloseRequested((event) => {
+          event.preventDefault();
+          stopSearch();
+        })
+      : null;
     const handle = (event: PairingEvent) => {
+      if (phaseRef.current !== "search" && phaseRef.current !== "confirm") return;
       switch (event.type) {
         case "discovered":
-          setDiscovered((list) =>
-            list.some((d) => sameAddress(d.address, event.address)) ? list : [...list, event],
-          );
+          setDiscovered((list) => {
+            const previous = list.find((d) => sameAddress(d.address, event.address));
+            if (!previous) return [...list, event];
+            if (event.name.length <= previous.name.length) return list;
+            return list.map((d) => d === previous ? event : d);
+          });
           break;
-        case "discoveryStopped":
+        case "discoveryStopped": {
           // Discovery times out after 30s; keep searching while the user waits.
-          if (phaseRef.current === "search") api.rediscover().catch(() => {});
+          if (phaseRef.current !== "search") break;
+          const current = round.current;
+          if (document.hidden) stopSearch();
+          else if (event.error) fail(`Discovery failed (${event.error})`);
+          else api.rediscover().catch((e) => {
+            if (round.current === current && phaseRef.current === "search") fail(String(e));
+          });
           break;
+        }
         case "passkey":
           setPrompt(event.prompt);
           setPresses(0);
@@ -77,42 +121,46 @@ export function PairWizard({ receiverId: preselected, onDone, onCustomize }: Pro
           setPhase("success");
           break;
         case "failed":
-          setError(event.reason);
-          setPhase("failed");
+          fail(event.reason);
           break;
       }
     };
     const unlisten = api.onPairing(handle);
     return () => {
+      round.current++;
+      phaseRef.current = "prepare";
+      document.removeEventListener("visibilitychange", visibilityChanged);
+      unlistenClose?.then((stop) => stop()).catch(() => {});
       unlisten.then((stop) => stop());
       api.stopPairing().catch(() => {});
     };
   }, []);
 
   const start = async () => {
-    if (!receiverId) return;
+    if (!receiverId || document.hidden || !["prepare", "failed"].includes(phaseRef.current)) return;
+    const current = ++round.current;
     setDiscovered([]);
-    setDevice(null);
+    setAddress(null);
     setPrompt(null);
     setError(null);
     setPhase("search");
     try {
       await api.startPairing(receiverId);
     } catch (e) {
-      setError(String(e));
-      setPhase("failed");
+      if (round.current === current) fail(String(e));
     }
   };
 
   const pair = async (target: Discovered) => {
-    setDevice(target);
+    if (phaseRef.current !== "search") return;
+    const current = round.current;
+    setAddress(target.address);
     setPrompt(null);
     setPhase("confirm");
     try {
       await api.pairDevice(target.address);
     } catch (e) {
-      setError(String(e));
-      setPhase("failed");
+      if (round.current === current) fail(String(e));
     }
   };
 
@@ -426,7 +474,10 @@ function Success({
     setCleanup("busy");
     setError(null);
     try {
-      for (const d of stale) await api.unpair(receiverId, d.slot);
+      for (const d of stale) {
+        await api.unpair(receiverId, d);
+        setStale((remaining) => remaining.filter((device) => device.slot !== d.slot));
+      }
       setCleanup("done");
     } catch (e) {
       setError(String(e));
@@ -448,7 +499,7 @@ function Success({
       <h2>{t.successTitle}</h2>
       <p className="muted">{t.successText(name)}</p>
 
-      {stale.length > 0 && (
+      {(stale.length > 0 || cleanup === "done") && (
         <motion.div
           className="stale-card"
           initial={{ opacity: 0, y: 8 }}

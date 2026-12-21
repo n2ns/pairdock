@@ -34,9 +34,9 @@ export function Devices({ onCustomize, onPair }: Props) {
     if (!confirm) return;
     setConfirm(null);
     try {
-      await api.unpair(confirm.receiverId, confirm.device.slot);
+      await api.unpair(confirm.receiverId, confirm.device);
     } catch (e) {
-      // Reloading would clear the error, so keep the list as it is.
+      load();
       setError(String(e));
       return;
     }

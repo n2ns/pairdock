@@ -6,6 +6,28 @@ All notable changes to PairDock are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.0.5] - 2026-12-21
+
+### Fixed
+
+- Pairing no longer crashes when a Bolt device sends its name in multiple
+  reports. The wizard now shows the full Alto Keys K98M name when both parts arrive.
+- Ignore late replies for other receiver slots and check the device identity
+  again before removing a pairing in the desktop app.
+- Stop searching when the wizard is hidden or the receiver disconnects, and
+  let users retry when the receiver stops responding.
+- Retry button assignments after a device wakes up, report failed mouse
+  button resets, and show more supported side buttons in the mouse diagram.
+- Preserve other receiver notification settings, support receivers with only
+  a long HID report interface, and show battery levels on percentage-only devices.
+- Restore the Windows tray icon if the update installer fails to start.
+
+### Changed
+
+- When multiple Bolt receivers are connected, `pairdock-cli unpair` now requires
+  `--receiver <id>`. Use `pairdock-cli list` to find the receiver ID.
+- Updated Rust and frontend dependencies.
+
 ## [0.0.4] - 2026-12-13
 
 ### Added

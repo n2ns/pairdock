@@ -19,7 +19,6 @@
   --accent-hover: #115ea3;
   --on-accent: #ffffff;
   --accent-soft: rgba(15, 108, 189, 0.1);
-  --accent-ring: rgba(15, 108, 189, 0.22);
   /* Kept as a name for "the accent fill"; Fluent uses solid colors. */
   --gradient: var(--accent);
   --success: #107c10;
@@ -68,7 +67,6 @@
   --accent-hover: #62abf5;
   --on-accent: #0a0a0a;
   --accent-soft: rgba(71, 158, 245, 0.14);
-  --accent-ring: rgba(71, 158, 245, 0.3);
   --success: #54b054;
   --danger: #dc626d;
 

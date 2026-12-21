@@ -48,7 +48,11 @@ enum Command {
     /// Remove the device in the given slot from the receiver.
     Unpair {
         /// Slot number as shown by `list`.
+        #[arg(value_parser = clap::value_parser!(u8).range(1..=6))]
         slot: u8,
+        /// Bolt receiver ID shown by `list`. Required with multiple receivers.
+        #[arg(long)]
+        receiver: Option<String>,
     },
 
     /// Send a shortcut the way a mapped button does, e.g. `Win+Ctrl+Right`.
@@ -91,7 +95,7 @@ async fn main() -> Result<()> {
         Command::Info { slot } => info(&api, slot).await,
         Command::Run { config } => run(&config).await,
         Command::Reset => reset().await,
-        Command::Unpair { slot } => unpair(&api, slot).await,
+        Command::Unpair { slot, receiver } => unpair(&api, slot, receiver.as_deref()).await,
         Command::Send { shortcut, hold_ms } => send(&shortcut, hold_ms),
     }
 }
@@ -252,8 +256,35 @@ fn send(shortcut: &str, hold_ms: u64) -> Result<()> {
     keys::tap(shortcut, Duration::from_millis(hold_ms)).map_err(anyhow::Error::msg)
 }
 
-async fn unpair(api: &HidApi, slot: u8) -> Result<()> {
-    let (_chan, bolt) = first_bolt(api).await?;
+fn unpair_target<T>(receivers: Vec<(String, T)>, requested: Option<&str>) -> Result<T> {
+    let mut matches = receivers.into_iter().filter(|(id, _)| {
+        requested.is_none_or(|wanted| !wanted.is_empty() && id.eq_ignore_ascii_case(wanted))
+    });
+    let (_, receiver) = matches.next().context("no matching Bolt receiver found")?;
+    if matches.next().is_some() {
+        bail!("multiple Bolt receivers match; specify a unique --receiver ID from list");
+    }
+    Ok(receiver)
+}
+
+async fn unpair(api: &HidApi, slot: u8, requested: Option<&str>) -> Result<()> {
+    let mut receivers = Vec::new();
+    for iface in list_receivers(api) {
+        if !bolt::VPID_PAIRS.contains(&(iface.vendor_id, iface.product_id)) {
+            continue;
+        }
+        let (_chan, Receiver::Bolt(bolt)) = open_receiver(api, &iface, ChannelRole::Shared).await?
+        else {
+            continue;
+        };
+        let id = if requested.is_some() {
+            tokio::time::timeout(Duration::from_secs(2), bolt.get_unique_id()).await??
+        } else {
+            String::new()
+        };
+        receivers.push((id, bolt));
+    }
+    let bolt = unpair_target(receivers, requested)?;
     let name = bolt.get_device_codename(slot).await.unwrap_or_default();
     bolt.unpair_device(slot)
         .await
@@ -359,7 +390,22 @@ async fn reset() -> Result<()> {
     if engine.stop(RESTORE_LIMIT).await {
         println!("Buttons restored.");
     } else {
-        println!("Some devices did not answer; their buttons return to normal when they reconnect.");
+        bail!("Some buttons could not be restored. Reconnect the affected devices and try again.");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unpair_target;
+
+    #[test]
+    fn unpair_requires_one_matching_receiver() {
+        let receivers = vec![("AA".into(), 1), ("BB".into(), 2)];
+        assert!(unpair_target(receivers.clone(), None).is_err());
+        assert!(unpair_target(receivers.clone(), Some("CC")).is_err());
+        assert_eq!(unpair_target(receivers, Some("bb")).unwrap(), 2);
+        assert_eq!(unpair_target(vec![("AA".into(), 1)], None).unwrap(), 1);
+        assert!(unpair_target(vec![("AA".into(), 1), ("AA".into(), 2)], Some("AA")).is_err());
+    }
 }

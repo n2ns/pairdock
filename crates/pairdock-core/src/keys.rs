@@ -14,13 +14,13 @@ pub struct Shortcut(pub Vec<Key>);
 /// Key names are case-insensitive. Letters and digits are written as is, and
 /// on macOS also the brackets `[` `]` (for Safari's `Cmd+[` and `Cmd+]`).
 pub fn parse_shortcut(text: &str) -> Result<Shortcut, String> {
+    if text.trim().is_empty() {
+        return Err("empty shortcut".into());
+    }
     let keys = text
         .split('+')
         .map(|part| parse_key(part.trim()))
         .collect::<Result<Vec<_>, _>>()?;
-    if keys.is_empty() {
-        return Err("empty shortcut".into());
-    }
     Ok(Shortcut(keys))
 }
 
@@ -292,6 +292,7 @@ mod tests {
 
     #[test]
     fn rejects_unknown_keys() {
+        assert_eq!(parse_shortcut("  "), Err("empty shortcut".into()));
         assert!(parse_shortcut("Ctrl+Banana").is_err());
         assert!(parse_shortcut("F99").is_err());
         assert!(parse_shortcut("Ctrl+").is_err());

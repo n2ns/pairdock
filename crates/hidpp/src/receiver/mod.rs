@@ -77,6 +77,10 @@ pub enum ReceiverError {
     #[error("no (supported) receiver could be found")]
     UnknownReceiver,
 
+    /// A receiver operation exceeded its deadline.
+    #[error("receiver request timed out")]
+    Timeout,
+
     /// Indicates that a HID++1.0 register access resulted in an error.
     #[error("a HID++1.0 error occurred")]
     Protocol(#[from] Hidpp10Error),

@@ -33,7 +33,7 @@ All commands:
 ```text
 pairdock-cli list                    # receivers and paired devices, with battery
 pairdock-cli pair                    # pair the first device found in pairing mode
-pairdock-cli unpair <slot>
+pairdock-cli unpair <slot> [--receiver <id>]  # use the ID from list with multiple Bolt receivers
 pairdock-cli info <slot>             # HID++ features and reprogrammable controls
 pairdock-cli run --config <file>     # apply button settings until Ctrl+C
 pairdock-cli reset                   # return every button to its default
