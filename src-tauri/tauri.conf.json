@@ -39,7 +39,7 @@
     "shortDescription": "Pair and configure Logitech receivers without Logi Options+",
     "publisher": "PairDock contributors",
     "homepage": "https://github.com/n2ns/pairdock",
-    "copyright": "Copyright (c) 2026 Datafrog LLC",
+    "copyright": "Copyright (c) 2026 PairDock contributors",
     "license": "Apache-2.0",
     "resources": {
       "../LICENSE": "LICENSE"
