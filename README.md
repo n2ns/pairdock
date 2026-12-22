@@ -133,3 +133,7 @@ Bug reports with your device model and a protocol trace help most — see
 
 PairDock is an independent project and is not affiliated with or endorsed by Logitech.
 "Logitech", "Logi", "Logi Bolt", "Unifying" and "Logi Options+" are trademarks of Logitech.
+
+---
+
+Built by [N2NS Lab](https://n2ns.com).
