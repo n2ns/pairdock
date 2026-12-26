@@ -6,6 +6,11 @@ All notable changes to PairDock are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The Windows setup executable now installs to `%LOCALAPPDATA%\Programs\PairDock`.
+  Upgrades move the old default installation and keep custom locations.
+
 ## [0.0.5] - 2026-12-21
 
 ### Fixed

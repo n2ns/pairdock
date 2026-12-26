@@ -15,6 +15,10 @@
 
 ## First start
 
+On Windows, the setup executable installs to `%LOCALAPPDATA%\Programs\PairDock` by default.
+Upgrading moves the original `%LOCALAPPDATA%\PairDock` installation there. Custom install
+locations and [settings folders](#uninstalling) stay in place.
+
 1. Plug in your Logi Bolt receiver.
 2. If Logi Options+ is installed, quit it from its tray icon or uninstall it. Otherwise both
    programs handle the same buttons and shortcuts may fire twice or not at all.

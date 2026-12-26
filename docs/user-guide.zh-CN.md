@@ -17,6 +17,8 @@
 
 ## 首次启动
 
+Windows 的 EXE 安装程序默认安装到 `%LOCALAPPDATA%\Programs\PairDock`。升级时会将原默认目录 `%LOCALAPPDATA%\PairDock` 中的程序迁到新目录。自选安装目录和[设置目录](#卸载)保持不变。
+
 1. 插入 Logi Bolt 接收器。
 2. 如果装了 Logi Options+，请从它的托盘图标退出，或者直接卸载。否则两个程序会同时处理同一组按键，快捷键可能触发两次，也可能完全不起作用。
 3. 从开始菜单启动 PairDock，打开后显示的是设备列表。
