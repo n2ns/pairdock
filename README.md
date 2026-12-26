@@ -17,6 +17,7 @@
 </p>
 
 <p align="center">
+  <a href="#-star-history"><img src="https://img.shields.io/github/stars/n2ns/pairdock?style=flat&amp;logo=github&amp;label=Stars&amp;color=e3b341" alt="GitHub Stars"></a>
   <a href="https://github.com/n2ns/pairdock/releases/latest"><img src="https://img.shields.io/github/v/release/n2ns/pairdock" alt="release"></a>
   <a href="https://github.com/n2ns/pairdock/releases"><img src="https://img.shields.io/github/downloads/n2ns/pairdock/total" alt="downloads"></a>
   <a href="https://github.com/n2ns/pairdock/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/n2ns/pairdock/ci.yml?branch=main&label=CI" alt="CI"></a>
@@ -126,6 +127,17 @@ exit, which restores the buttons first.
 
 Bug reports with your device model and a protocol trace help most — see
 [CONTRIBUTING.md](CONTRIBUTING.md) for how to record one and how to build PairDock from source.
+
+## ⭐ Star History
+
+If PairDock helps you pair a device or customize a button, [give PairDock a star on GitHub](https://github.com/n2ns/pairdock).
+
+<a href="https://www.star-history.com/#n2ns/pairdock&amp;Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=n2ns/pairdock&amp;type=Date&amp;theme=dark">
+    <img src="https://api.star-history.com/svg?repos=n2ns/pairdock&amp;type=Date" alt="PairDock Star History" width="100%">
+  </picture>
+</a>
 
 ## License
 
