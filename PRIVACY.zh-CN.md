@@ -2,11 +2,11 @@
 
 [English](PRIVACY.md)
 
-PairDock 是一个本地工具：不需要账号，不收集使用数据，不上报崩溃信息，没有广告。它唯一会连接的是 GitHub，用来检查更新，而且可以关闭。
+PairDock 是一个本地工具：不需要账号，不收集使用数据，不上报崩溃信息，没有广告。它通过 GitHub 获取更新，你可以关闭启动时的更新检查。
 
 ## 网络
 
-PairDock 联网只有一个用途：到 GitHub 检查是否有新版本。
+PairDock 到 GitHub 检查是否有新版本，仅在你确认后下载更新。
 
 - **什么时候**：每次启动时检查一次（可在设置里关闭"启动时检查更新"），以及你点击"检查更新"时。
 - **请求什么**：文件 `https://github.com/n2ns/pairdock/releases/latest/download/latest.json`，里面列出最新版本号，由 GitHub 的下载服务器提供。请求里不包含任何关于你、你的设备或设置的信息；和所有网络请求一样，对方能看到你的 IP 地址，请求标识为 `tauri-plugin-updater/<版本号>`（更新组件的版本）。

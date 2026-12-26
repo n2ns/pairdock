@@ -102,7 +102,7 @@ you pair it again.
 
 Click **Buttons** on a connected mouse.
 
-<img src="images/buttons.png" width="720" alt="Button settings">
+<img src="images/buttons-en.png" width="720" alt="Button settings">
 
 Pick a button on the top view, on the side view (for the back and forward buttons) or in the
 list. The selected button lights up, and a small dot marks buttons you have changed. Then choose
@@ -128,7 +128,7 @@ changed.
 
 ### Alto Keys K98M
 
-<img src="images/keyboard.png" width="720" alt="K98M settings in demo mode">
+<img src="images/keyboard-en.png" width="720" alt="K98M settings in demo mode">
 
 Click **Buttons** on the keyboard card. Select a light blue key to restore its default,
 record a shortcut or disable it. PairDock supports the F4–F12 actions and the three action

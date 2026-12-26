@@ -5,8 +5,16 @@
 <h1 align="center">PairDock</h1>
 
 <p align="center">
-  为罗技接收器配对鼠标和键盘、自定义按键——<br>
+  用 Logi Bolt 接收器配对鼠标和键盘、自定义支持的按键，<br>
   不需要安装 Logi Options+。
+</p>
+
+<p align="center">
+  <a href="https://github.com/n2ns/pairdock/releases/latest"><img src="https://img.shields.io/github/v/release/n2ns/pairdock?style=flat&amp;label=Release&amp;color=007ec6" alt="Release"></a>
+  <a href="https://github.com/n2ns/pairdock/releases"><img src="https://img.shields.io/github/downloads/n2ns/pairdock/total?style=flat&amp;label=Downloads&amp;color=2ea44f" alt="Downloads"></a>
+  <a href="https://github.com/n2ns/pairdock/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/n2ns/pairdock/ci.yml?branch=main&amp;style=flat&amp;label=CI" alt="CI"></a>
+  <a href="https://github.com/n2ns/pairdock/blob/main/LICENSE"><img src="https://img.shields.io/github/license/n2ns/pairdock?style=flat&amp;label=License&amp;color=64748b" alt="License"></a>
+  <a href="#-star-增长记录"><img src="https://img.shields.io/github/stars/n2ns/pairdock?style=flat&amp;label=Stars&amp;color=e3b341&amp;logo=github" alt="Stars"></a>
 </p>
 
 <p align="center">
@@ -14,14 +22,6 @@
   <a href="docs/user-guide.zh-CN.md">操作手册</a> ·
   <a href="PRIVACY.zh-CN.md">隐私说明</a> ·
   <a href="README.md">English</a>
-</p>
-
-<p align="center">
-  <a href="#-star-增长记录"><img src="https://img.shields.io/github/stars/n2ns/pairdock?style=flat&amp;logo=github&amp;label=Stars&amp;color=e3b341" alt="GitHub Stars"></a>
-  <a href="https://github.com/n2ns/pairdock/releases/latest"><img src="https://img.shields.io/github/v/release/n2ns/pairdock" alt="release"></a>
-  <a href="https://github.com/n2ns/pairdock/releases"><img src="https://img.shields.io/github/downloads/n2ns/pairdock/total" alt="downloads"></a>
-  <a href="https://github.com/n2ns/pairdock/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/n2ns/pairdock/ci.yml?branch=main&label=CI" alt="CI"></a>
-  <a href="https://github.com/n2ns/pairdock/blob/main/LICENSE"><img src="https://img.shields.io/github/license/n2ns/pairdock" alt="license"></a>
 </p>
 
 <p align="center">
@@ -33,9 +33,9 @@
 
 Logi Options+ 是一个庞大的套件，带着后台服务、自动更新、账号、云端功能和使用数据统计。如果你只是想把鼠标或键盘配对到接收器、改几个按键，PairDock 只做这些事：
 
-- **小巧**：安装包约 3 MB，运行时只有一个托盘程序。
+- **小巧**：Windows 的 EXE 安装包约 3 MB，运行时只有一个托盘程序。
 - **不需要罗技软件和驱动**：直接通过 Windows 或 macOS 自带的 HID 驱动和接收器通信。
-- **注重隐私**：不需要账号，不收集任何数据；唯一的联网是到 GitHub 检查更新，可以关闭。详见[隐私说明](PRIVACY.zh-CN.md)。
+- **注重隐私**：无需账号，不收集使用数据。可关闭启动时的更新检查，只有点击“安装并重启”后才会从 GitHub 下载更新。详见[隐私说明](PRIVACY.zh-CN.md)。
 - **不会阻止关机**：Windows 关机时立即响应，不会出现"某程序阻止关机"。
 
 ## 功能
@@ -61,7 +61,13 @@ Logi Options+ 是一个庞大的套件，带着后台服务、自动更新、账
 
 **Alto Keys K98M**：点击键盘图上的 F4～F12 功能或右上角三个操作键，即可录制快捷键、禁用或恢复默认。Windows 支持按应用设置。
 
+<p align="center">
+  <img src="docs/images/keyboard.png" width="660" alt="K98M 按键设置演示，选中键盘右侧操作键并设置快捷键">
+</p>
+
 **其他功能**：显示已连接设备的电量、解除配对、清理设备重复配对后留下的旧槽位、浅色和深色主题、中英文界面。
+
+⭐ 如果 PairDock 帮你完成了设备配对或按键设置，欢迎在 [GitHub 上给 PairDock 点个 Star](https://github.com/n2ns/pairdock)。
 
 ## 系统要求
 
@@ -94,7 +100,7 @@ macOS 用户请下载 `PairDock_x.y.z_aarch64.dmg`（Apple 芯片）或 `PairDoc
 
 ## 常见问题
 
-**支持其他品牌的鼠标键盘吗？** 不支持。配对和按键设置用的是罗技私有的 HID++ 协议，只有罗技的接收器和设备能识别。任何品牌的蓝牙设备，都可以直接在 Windows 的蓝牙设置里配对。
+**支持其他品牌的鼠标键盘吗？** 不支持。配对和按键设置用的是罗技私有的 HID++ 协议，只有罗技的接收器和设备能识别。蓝牙配对请使用 Windows 或 macOS 的蓝牙设置。
 
 **卸载 PairDock 后，设备还会保持配对吗？** 会。配对信息保存在接收器里，不在电脑上。
 
@@ -104,9 +110,11 @@ macOS 用户请下载 `PairDock_x.y.z_aarch64.dmg`（Apple 芯片）或 `PairDoc
 
 最有帮助的是附上设备型号和协议日志的问题报告。如何录制协议日志、如何从源码构建，见 [CONTRIBUTING.md](CONTRIBUTING.md)（英文）。
 
-## ⭐ Star 增长记录
+## N2NS Lab 的其他项目
 
-如果 PairDock 帮你配对了设备或改好了按键，欢迎在 [GitHub 上给 PairDock 点个 Star](https://github.com/n2ns/pairdock)。
+- [HyperHand](https://github.com/n2ns/hyperhand) — 让 AI 在 Hyper-V 虚拟机里测试 Windows 软件并还原检查点。
+
+## ⭐ Star 增长记录
 
 <a href="https://www.star-history.com/#n2ns/pairdock&amp;Date">
   <picture>

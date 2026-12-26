@@ -5,8 +5,16 @@
 <h1 align="center">PairDock</h1>
 
 <p align="center">
-  Pair mice and keyboards to your Logitech receiver and customize their buttons —<br>
+  Pair mice and keyboards to a Logi Bolt receiver and customize supported buttons —<br>
   without Logi Options+.
+</p>
+
+<p align="center">
+  <a href="https://github.com/n2ns/pairdock/releases/latest"><img src="https://img.shields.io/github/v/release/n2ns/pairdock?style=flat&amp;label=Release&amp;color=007ec6" alt="Release"></a>
+  <a href="https://github.com/n2ns/pairdock/releases"><img src="https://img.shields.io/github/downloads/n2ns/pairdock/total?style=flat&amp;label=Downloads&amp;color=2ea44f" alt="Downloads"></a>
+  <a href="https://github.com/n2ns/pairdock/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/n2ns/pairdock/ci.yml?branch=main&amp;style=flat&amp;label=CI" alt="CI"></a>
+  <a href="https://github.com/n2ns/pairdock/blob/main/LICENSE"><img src="https://img.shields.io/github/license/n2ns/pairdock?style=flat&amp;label=License&amp;color=64748b" alt="License"></a>
+  <a href="#-star-history"><img src="https://img.shields.io/github/stars/n2ns/pairdock?style=flat&amp;label=Stars&amp;color=e3b341&amp;logo=github" alt="Stars"></a>
 </p>
 
 <p align="center">
@@ -14,14 +22,6 @@
   <a href="docs/user-guide.md">User guide</a> ·
   <a href="PRIVACY.md">Privacy</a> ·
   <a href="README.zh-CN.md">简体中文</a>
-</p>
-
-<p align="center">
-  <a href="#-star-history"><img src="https://img.shields.io/github/stars/n2ns/pairdock?style=flat&amp;logo=github&amp;label=Stars&amp;color=e3b341" alt="GitHub Stars"></a>
-  <a href="https://github.com/n2ns/pairdock/releases/latest"><img src="https://img.shields.io/github/v/release/n2ns/pairdock" alt="release"></a>
-  <a href="https://github.com/n2ns/pairdock/releases"><img src="https://img.shields.io/github/downloads/n2ns/pairdock/total" alt="downloads"></a>
-  <a href="https://github.com/n2ns/pairdock/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/n2ns/pairdock/ci.yml?branch=main&label=CI" alt="CI"></a>
-  <a href="https://github.com/n2ns/pairdock/blob/main/LICENSE"><img src="https://img.shields.io/github/license/n2ns/pairdock" alt="license"></a>
 </p>
 
 <p align="center">
@@ -35,11 +35,11 @@ Logi Options+ is a large suite with background services, an updater, an account,
 features and analytics. If all you need is to pair a mouse or keyboard to your receiver and
 remap a couple of buttons, PairDock does that and nothing else:
 
-- **Small** — one ~3 MB installer, one tray app.
+- **Small** — a ~3 MB Windows setup executable and one tray app.
 - **No Logitech software or driver** — it talks to the receiver through the HID driver that
   comes with Windows or macOS.
-- **Private** — no account, no telemetry; the only connection is an update check on GitHub,
-  which you can turn off. See [PRIVACY.md](PRIVACY.md).
+- **Private** — no account or telemetry. You can disable startup update checks.
+  PairDock downloads an update from GitHub only when you choose **Install and restart**. See [PRIVACY.md](PRIVACY.md).
 - **Never holds up shutdown** — it answers Windows' shutdown request immediately.
 
 ## Features
@@ -63,15 +63,21 @@ it does:
 | Disabled | The button does nothing | Yes, in the tray |
 
 <p align="center">
-  <img src="docs/images/buttons.png" width="820" alt="Mapping the back button to a shortcut">
+  <img src="docs/images/buttons-en.png" width="820" alt="Mapping the back button to a shortcut">
 </p>
 
 **Alto Keys K98M.** Select an F4–F12 action or one of the three action keys on the
 keyboard diagram to record a shortcut, disable the key or restore its default.
 Windows also supports app-specific shortcuts.
 
+<p align="center">
+  <img src="docs/images/keyboard-en.png" width="660" alt="K98M demo showing the keyboard diagram and shortcut settings for an action key">
+</p>
+
 **And also:** battery level of connected devices, unpairing, cleaning up the old slot a device
 leaves behind when it is paired again, light and dark themes, English and Chinese.
+
+⭐ If PairDock helps you pair a device or remap a button, [star PairDock on GitHub](https://github.com/n2ns/pairdock).
 
 ## Requirements
 
@@ -112,8 +118,7 @@ Then follow the [user guide](docs/user-guide.md).
 ## FAQ
 
 **Does it work with other brands?** No. Pairing and button settings use Logitech's own HID++
-protocol, which only Logitech receivers and devices understand. Bluetooth devices of any brand
-are paired in the Windows Bluetooth settings.
+protocol, which only Logitech receivers and devices understand. For Bluetooth pairing, use the Bluetooth settings in Windows or macOS.
 
 **Do my devices stay paired if I uninstall PairDock?** Yes. Pairings are stored in the
 receiver, not on the computer.
@@ -128,9 +133,11 @@ exit, which restores the buttons first.
 Bug reports with your device model and a protocol trace help most — see
 [CONTRIBUTING.md](CONTRIBUTING.md) for how to record one and how to build PairDock from source.
 
-## ⭐ Star History
+## More from N2NS Lab
 
-If PairDock helps you pair a device or customize a button, [give PairDock a star on GitHub](https://github.com/n2ns/pairdock).
+- [HyperHand](https://github.com/n2ns/hyperhand) — Let an AI assistant test Windows software in a Hyper-V virtual machine and restore a checkpoint.
+
+## ⭐ Star History
 
 <a href="https://www.star-history.com/#n2ns/pairdock&amp;Date">
   <picture>

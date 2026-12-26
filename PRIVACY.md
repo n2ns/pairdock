@@ -3,12 +3,11 @@
 [简体中文](PRIVACY.zh-CN.md)
 
 PairDock is a local tool. It has no account, no telemetry, no crash reporting and no
-advertising. The only thing it connects to is GitHub, to check for updates, and you can turn
-that off.
+advertising. PairDock contacts GitHub for updates. You can turn off startup checks.
 
 ## Network
 
-PairDock connects to the internet for one purpose: checking for a newer version on GitHub.
+PairDock checks GitHub for new versions and downloads updates only on request.
 
 - **When**: once each time PairDock starts, unless *Check for updates at startup* is off in
   Settings, and whenever you click *Check for updates*.
